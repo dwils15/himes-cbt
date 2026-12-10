@@ -11,8 +11,15 @@ const API_KEY=String(window.HIMES_CONFIG?.firebaseApiKey||'').trim();
 const LIVE=/^https:\/\/[a-z0-9.-]+\.(?:firebaseio\.com|firebasedatabase\.app)$/i.test(base)&&!!API_KEY;
 const KEY='himes-cbt-web-demo-v7';const NODE='himesCBT';
 const STALE_AFTER_MS=20*60*1000;
+// Keep chat messages for 365 days in Firebase, but only display messages
+// from the most recent 16 hours. Cleanup is client-driven (no paid services).
+const CHAT_MAX_AGE_MS=365*86400000;
+const CHAT_VISIBLE_AGE_MS=16*60*60000;
+const CHAT_MAINTENANCE_MS=15*60000;
+const CHAT_MAINTENANCE_KEY='himes-cbt-v75-chat-cleaned-at';
 const init=()=>({sections:Object.fromEntries(IDS.map(id=>[id,{value:null,open:true,updated:null}])),requests:{},messages:[]});
 let data=init(),selected=new Set(IDS),dirty=new Map(),sectionChanges=new Map(),lastSeen=null,chatOpen=false,busy=false,lock=null;
+let retentionBusy=false;
 const iso=()=>new Date().toISOString();
 const safeText=(v)=>String(v??'');
 const formatTime=(t)=>{const x=Date.parse(t);return Number.isFinite(x)?new Date(x).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):''};
@@ -50,25 +57,58 @@ async function authenticate(forceNew=false){
  })();
  try{return await authPending}finally{authPending=null}
 }
-async function api(path,method='GET',body){
+async function api(path,method='GET',body,query){
  const token=await authenticate();
- const request=async(t)=>fetch(`${base}/${NODE}/${path}.json?auth=${encodeURIComponent(t)}`,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
+ const request=async(t)=>{
+  const url=new URL(`${base}/${NODE}/${path}.json`);
+  url.searchParams.set('auth',t);
+  if(query)for(const [k,v] of Object.entries(query))url.searchParams.set(k,String(v));
+  return fetch(url.toString(),{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
+ };
  let r=await request(token);
  if(r.status===401){authSession=null;r=await request(await authenticate())}
  if(!r.ok){const response=await r.text().catch(()=> '');throw Error(`Database ${r.status} — ${response.slice(0,150)||'check database rules / configuration'}`)}
  if(r.status===204)return null;
  return r.json();
 }
-async function read(){if(LIVE){const result=await api('');const fresh=init();if(result&&typeof result==='object'){
- for(const id of IDS){const s=result.sections?.[id];if(s&&typeof s==='object')fresh.sections[id]={value:Number.isInteger(s.value)?s.value:null,open:s.open!==false,updated:typeof s.updated==='string'?s.updated:null};}
- fresh.requests=result.requests&&typeof result.requests==='object'?result.requests:{};
- fresh.messages=result.messages&&typeof result.messages==='object'?Object.values(result.messages).filter(x=>x&&typeof x.text==='string').sort((a,b)=>String(a.at).localeCompare(String(b.at))).slice(-100):[];
- }data=fresh;
+// Fetch only the last 16 hours of chat using indexed 'at' timestamps.
+// Seat status and update-request data are small separate records.
+async function read(){if(LIVE){
+ const [sections,requests,messages]=await Promise.all([
+  api('sections'),api('requests'),
+  api('messages','GET',undefined,{orderBy:'"at"',startAt:JSON.stringify(new Date(Date.now()-CHAT_VISIBLE_AGE_MS).toISOString())})
+ ]);
+ const fresh=init();
+ for(const id of IDS){const s=sections?.[id];if(s&&typeof s==='object')fresh.sections[id]={value:Number.isInteger(s.value)?s.value:null,open:s.open!==false,updated:typeof s.updated==='string'?s.updated:null};}
+ fresh.requests=requests&&typeof requests==='object'?requests:{};
+ fresh.messages=messages&&typeof messages==='object'?Object.values(messages).filter(x=>x&&typeof x.text==='string'&&isChatVisible(x)).sort((a,b)=>String(a.at).localeCompare(String(b.at))):[];
+ data=fresh;
  }else{try{const raw=localStorage.getItem(KEY);if(raw){const old=JSON.parse(raw);data={...init(),...old,sections:{...init().sections,...old.sections}}}}catch{data=init()}}
  $('status').textContent=LIVE?'LIVE · CONNECTED':'DEMO · LOCAL ONLY';$('status').className='status '+(LIVE?'live':'demo');$('lastSync').textContent='Updated '+new Date().toLocaleTimeString();render();}
+// When the webpage is open, remove only messages older than 365 days.
+// Querying old records by timestamp avoids downloading the entire year of chat.
+async function pruneChatIfDue(){
+ if(!LIVE||retentionBusy||document.visibilityState!=='visible')return;
+ const last=Number(localStorage.getItem(CHAT_MAINTENANCE_KEY)||0);
+ if(Date.now()-last<CHAT_MAINTENANCE_MS)return;
+ retentionBusy=true;
+ try{
+  const cutoff=new Date(Date.now()-CHAT_MAX_AGE_MS).toISOString();
+  const old=await api('messages','GET',undefined,{orderBy:'"at"',endAt:JSON.stringify(cutoff)});
+  const keys=Object.entries(old||{}).filter(([,m])=>m&&typeof m.at==='string'&&m.at<cutoff).map(([key])=>key);
+  // Keep each request modest. Firebase multi-location PATCH applies null as deletion.
+  for(let i=0;i<keys.length;i+=200){
+   const changes=Object.fromEntries(keys.slice(i,i+200).map(k=>[k,null]));
+   await api('messages','PATCH',changes);
+  }
+  localStorage.setItem(CHAT_MAINTENANCE_KEY,String(Date.now()));
+  if(keys.length)await read();
+ }catch(e){console.warn('Himes CBT chat retention cleanup could not finish:',e)}
+ finally{retentionBusy=false}
+}
 async function updateSection(id,value,open,doUpdate){const old=sec(id);const next={value:doUpdate?value:old.value,open:open===undefined?old.open:open,updated:doUpdate?iso():old.updated};if(LIVE)await api('sections/'+id,'PUT',next);data.sections[id]=next;saveLocal();}
 async function setRequests(ids){const timestamp=iso();if(LIVE){for(const id of ids)await api('requests/'+id,'PUT',timestamp)}else{for(const id of ids)data.requests[id]=timestamp;saveLocal()}for(const id of ids)data.requests[id]=timestamp;}
-async function postMessage(sender,text){const item={sender,text:text.slice(0,500),at:iso()};if(LIVE){await api('messages','POST',item)}else{data.messages.push(item);data.messages=data.messages.slice(-100);saveLocal()}return item;}
+async function postMessage(sender,text){const item={sender,text:text.slice(0,500),at:iso()};if(LIVE){await api('messages','POST',item)}else{data.messages.push(item);data.messages=data.messages.filter(m=>{const t=Date.parse(m.at||'');return Number.isFinite(t)&&t>=Date.now()-CHAT_MAX_AGE_MS});saveLocal()}return item;}
 function renderTiles(){const root=$('tiles');root.replaceChildren();for(let i=0;i<IDS.length;i++){const id=IDS[i];const card=document.createElement('div');card.className='tile'+(pending(id)?' pending':'')+(overdue(id)?' overdue':'');card.style.background=BG[i];card.style.color=FG[i];card.dataset.section=id;const n=document.createElement('div');n.className='name';n.textContent=LABELS[i];const c=document.createElement('div');c.className='count'+(sec(id).open?'':' closed');c.textContent=display(id);const t=document.createElement('div');t.className='age';t.dataset.time=id;t.textContent='◷ '+elapsed(sec(id).updated);card.append(n,c,t);root.append(card)}const actions=document.createElement('div');actions.className='tile actions';actions.innerHTML='<button class="request" id="requestAll">🔔 REQUEST UPDATE</button><button class="edit" id="openEditor">✎ EDIT COUNTS</button>';root.append(actions);$('requestAll').onclick=async()=>{if(!confirm('Request updated counts from every OPEN section?'))return;const ids=IDS.filter(x=>sec(x).open);await run(async()=>{await setRequests(ids);await postMessage('52-Checkin','Please update seat counts for: ALL open sections.');await read()})};$('openEditor').onclick=showEditor;const outstanding=IDS.filter(pending);if(outstanding.length)notify(`🔔 Updated counts requested: ${outstanding.map(x=>LABELS[IDS.indexOf(x)]).join(', ')}`);else notify('');}
 function sender(){return $('sender').value}
 function showEditor(){$('editorBackdrop').classList.remove('hidden');renderEditor()}
@@ -78,17 +118,24 @@ async function run(work){if(busy)return;busy=true;try{await work()}catch(e){noti
 async function saveEditor(){const updates=[];for(const id of IDS){const state=sectionChanges.has(id)?sectionChanges.get(id):sec(id).open;const value=dirty.get(id);if(value!==undefined){const ix=IDS.indexOf(id);if(!state){$('editError').textContent=`${LABELS[ix]} is CLOSED`;return}if(!Number.isInteger(value)||value<0||(value>LIMIT[ix]&&value!==99)){ $('editError').textContent=`Invalid value for ${LABELS[ix]}`;return}}
  if(sectionChanges.has(id)||dirty.has(id))updates.push({id,value,open:state,write:dirty.has(id)})}
  if(!updates.length)return closeEditor();await run(async()=>{for(const u of updates)await updateSection(u.id,u.value,u.open,u.write);dirty.clear();sectionChanges.clear();await read();closeEditor()})}
-function renderChat(){const list=$('chatList');const atBottom=list.scrollTop+list.clientHeight>=list.scrollHeight-35;list.replaceChildren();for(const m of data.messages.slice(-75)){const div=document.createElement('div');div.className='bubble';const name=document.createElement('b');name.textContent=m.sender||'Unknown';const date=document.createElement('time');date.textContent=formatTime(m.at);name.append(date);const p=document.createElement('p');p.textContent=m.text;div.append(name,p);list.append(div)}if(atBottom||chatOpen)list.scrollTop=list.scrollHeight;const count=data.messages.length;const prior=lastSeen;if(!chatOpen&&prior!==null&&count>prior)$('unread').hidden=false;if(chatOpen){lastSeen=count;$('unread').hidden=true}}
+function isChatVisible(m){const t=Date.parse(m?.at||'');return Number.isFinite(t)&&t>=Date.now()-CHAT_VISIBLE_AGE_MS&&t<=Date.now()+60000}
+function renderChat(){const list=$('chatList');const atBottom=list.scrollTop+list.clientHeight>=list.scrollHeight-35;list.replaceChildren();const visible=data.messages.filter(isChatVisible);for(const m of visible){const div=document.createElement('div');div.className='bubble';const name=document.createElement('b');name.textContent=m.sender||'Unknown';const date=document.createElement('time');date.textContent=formatTime(m.at);name.append(date);const p=document.createElement('p');p.textContent=m.text;div.append(name,p);list.append(div)}if(atBottom||chatOpen)list.scrollTop=list.scrollHeight;const count=visible.length;const prior=lastSeen;if(!chatOpen&&prior!==null&&count>prior)$('unread').hidden=false;if(chatOpen){lastSeen=count;$('unread').hidden=true}}
 function render(){renderTiles();renderChat()}
-function openChat(){chatOpen=true;$('chatPanel').classList.add('open');renderChat()}
-function closeChat(){chatOpen=false;$('chatPanel').classList.remove('open')}
+function openChat(){chatOpen=true;$('chatPanel').classList.add('open');document.querySelector('.dashboard').classList.remove('chat-hidden');$('chatToggle').setAttribute('aria-expanded','true');$('chatToggle').title='Hide team chat';renderChat()}
+function closeChat(){chatOpen=false;$('chatPanel').classList.remove('open');document.querySelector('.dashboard').classList.add('chat-hidden');$('chatToggle').setAttribute('aria-expanded','false');$('chatToggle').title='Show team chat'}
+function toggleChat(){if(chatOpen)closeChat();else openChat()}
 function renderChoices(){const root=$('requestChoices');root.replaceChildren();IDS.forEach((id,i)=>{const label=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(id);cb.onchange=()=>{if(cb.checked)selected.add(id);else selected.delete(id)};label.append(cb,document.createTextNode(' '+LABELS[i]));root.append(label)})}
 function changeSender(){$('quick').classList.toggle('hidden',!['Managers','52-Checkin'].includes(sender()));localStorage.setItem('himes-cbt-sender',sender())}
 async function requestSelected(){const ids=IDS.filter(id=>selected.has(id)&&sec(id).open);if(!ids.length){notify('Select at least one OPEN section.');return}const all=IDS.filter(id=>sec(id).open);const text=ids.length===all.length?'Please update seat counts for: ALL open sections.':'Please update seat counts for: '+ids.map(id=>LABELS[IDS.indexOf(id)]).join(', ')+'.';await run(async()=>{await setRequests(ids);await postMessage(sender(),text);await read()})}
 async function wake(toggle){try{if(toggle){if(!('wakeLock' in navigator))throw Error('Wake Lock not supported');lock=await navigator.wakeLock.request('screen')}else{if(lock)await lock.release();lock=null}}catch(e){$('awake').checked=false;notify('Keep Screen Awake unavailable: '+e.message,true)}}
-$('refresh').onclick=()=>run(read);$('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=openChat;$('chatClose').onclick=closeChat;
-$('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').onchange=()=>wake($('awake').checked);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('awake').checked&&!lock)wake(true)});$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('For iPhone full-screen display, use Safari → Share → Add to Home Screen.')}};
-$('storageHint').textContent=LIVE?'Firebase Spark · Anonymous connection · Shared counts and chat':'Demo mode: this browser only. Configure free Firebase Spark for sharing.';render();run(read);// Advance timers locally each second. Recompute overdue styling from saved timestamps,
+$('refresh').onclick=()=>run(async()=>{await read();notify('✓ Seat counts and chat refreshed at '+new Date().toLocaleTimeString());});$('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=toggleChat;$('chatClose').onclick=closeChat;
+$('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').checked=localStorage.getItem('himes-cbt-screen-awake')!=='off';
+$('awake').onchange=()=>{localStorage.setItem('himes-cbt-screen-awake',$('awake').checked?'on':'off');wake($('awake').checked)};document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('awake').checked&&!lock)wake(true)});$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('For iPhone full-screen display, use Safari → Share → Add to Home Screen.')}};
+// Keep screen awake is ON by default, subject to browser permission and visibility.
+if($('awake').checked)wake(true);
+// On wide screens chat starts visible; on smaller screens it opens on demand.
+if(matchMedia('(min-width:1051px)').matches)openChat();else closeChat();
+$('storageHint').textContent=LIVE?'Firebase Spark · Anonymous connection · Shared counts and chat':'Demo mode: this browser only. Configure free Firebase Spark for sharing.';render();run(read).then(()=>pruneChatIfDue());// Advance timers locally each second. Recompute overdue styling from saved timestamps,
 // without making any network request per second.
 setInterval(()=>{
  document.querySelectorAll('[data-time]').forEach(el=>el.textContent='◷ '+elapsed(sec(el.dataset.time).updated));
@@ -111,4 +158,8 @@ setInterval(()=>{
  });
 },5000);
 setInterval(()=>{if(LIVE&&document.visibilityState==='visible'&&!busy)run(read)},10000);
+setInterval(pruneChatIfDue,CHAT_MAINTENANCE_MS);
+// Remove messages from the visible chat after they age past 16 hours even
+// when the browser is offline; archived backend messages are unaffected.
+setInterval(()=>{if(!busy)renderChat()},60000);
 })();

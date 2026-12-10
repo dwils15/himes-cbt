@@ -1,3 +1,33 @@
+# Himes CBT Web v7.5 — 365-day backend storage / 16-hour visible chat
+
+## Screen and header controls
+
+- **Keep screen awake** defaults to enabled. Users can turn it off; their selection is remembered on that device. Wake Lock may be suspended by the browser when a page is hidden or blocked by device policy.
+- **↻ Refresh** requests current counts and recent chat from Firebase immediately and confirms the refresh in the notice area. The site also syncs automatically every 10 seconds while visible.
+- **💬 Chat** opens and closes the right sidebar on desktops, freeing space for the tiles, and opens/closes full-screen chat on mobile.
+
+## Chat rules
+
+- Messages remain stored in Firebase for **365 days**, regardless of whether they are shown in the chat interface.
+- The chat interface displays **only messages sent within the most recent 16 hours**. Older messages disappear from the chat view automatically but remain in the database until their 365-day retention date.
+- No 1,000-message deletion cap: that would conflict with retaining every message for up to 365 days.
+- The dashboard requests only the most recent 16 hours of messages on its routine 10-second sync, using an indexed Firebase timestamp (`at`) query.
+- A browser that is open checks approximately every 15 minutes for messages past 365 days and deletes them. When nobody has the site open, deletion pauses and resumes on the next active visit. There is no paid scheduled background job.
+- This is ordinary operational chat, not a guaranteed audit archive; anonymous clients are permitted to delete chat records under the current rules. If records require guaranteed preservation or a legal hold, use an approved protected archive.
+
+## Publish both parts
+
+1. In Firebase Console -> Realtime Database -> **Rules**, paste `firebase-database.rules.json` from this package and **Publish**. This adds `.indexOn: ["at"]` so the time-filtered queries run efficiently.
+2. In GitHub, replace the existing web files with the contents of this ZIP (including `app.js`, `index.html`, etc.). The rules JSON in GitHub is reference only: GitHub cannot publish Firebase rules.
+3. Load the site and confirm the version says **Web v7.5** and the status is **LIVE · CONNECTED**.
+4. Test a new chat message on two devices. Messages older than 16 hours should no longer be displayed but will remain stored in Firebase for 365 days.
+
+## Costs and storage
+
+No paid components have been added. GitHub Pages + Firebase Spark remain free subject to their quotas. Keeping a full year of chat uses more storage than the previous 30-day rule; monitor **Realtime Database -> Usage**. There is no guaranteed unlimited free capacity.
+
+---
+
 # Himes CBT Web v7.3 — Free-tier Shared Backend
 
 ## Zero-charge-only requirements
