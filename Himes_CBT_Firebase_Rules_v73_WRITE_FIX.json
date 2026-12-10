@@ -1,0 +1,51 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "himesCBT": {
+      ".read": "auth != null && auth.token.firebase.sign_in_provider === 'anonymous'",
+      "sections": {
+        "$section": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'anonymous' && ($section === 'RED' || $section === 'GREEN' || $section === 'BLUE' || $section === 'PINK' || $section === 'YELLOW' || $section === 'ORANGE' || $section === 'PURPLE' || $section === 'Room058' || $section === 'Room059' || $section === 'Room102' || $section === 'Room133' || $section === 'Room137')",
+          ".validate": "newData.hasChildren(['open']) && newData.child('open').isBoolean() && (!newData.child('value').exists() || (newData.child('value').isNumber() && newData.child('value').val() >= 0 && (($section === 'RED' && newData.child('value').val() <= 51) || ($section === 'GREEN' && newData.child('value').val() <= 53) || ($section === 'BLUE' && newData.child('value').val() <= 57) || ($section === 'PINK' && newData.child('value').val() <= 16) || ($section === 'YELLOW' && newData.child('value').val() <= 37) || ($section === 'ORANGE' && newData.child('value').val() <= 42) || ($section === 'PURPLE' && newData.child('value').val() <= 74) || ($section === 'Room058' && newData.child('value').val() <= 999) || ($section === 'Room059' && newData.child('value').val() <= 999) || ($section === 'Room102' && newData.child('value').val() <= 999) || ($section === 'Room133' && newData.child('value').val() <= 999) || ($section === 'Room137' && newData.child('value').val() <= 999) || newData.child('value').val() === 99))) && (!newData.child('updated').exists() || (newData.child('updated').isString() && newData.child('updated').val().length <= 40))",
+          "$other": {
+            ".validate": false
+          },
+          "value": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && (newData.val() === 99 || ($section === 'RED' && newData.val() <= 51) || ($section === 'GREEN' && newData.val() <= 53) || ($section === 'BLUE' && newData.val() <= 57) || ($section === 'PINK' && newData.val() <= 16) || ($section === 'YELLOW' && newData.val() <= 37) || ($section === 'ORANGE' && newData.val() <= 42) || ($section === 'PURPLE' && newData.val() <= 74) || (($section === 'Room058' || $section === 'Room059' || $section === 'Room102' || $section === 'Room133' || $section === 'Room137') && newData.val() <= 999))"
+          },
+          "open": {
+            ".validate": "newData.isBoolean()"
+          },
+          "updated": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          }
+        }
+      },
+      "requests": {
+        "$section": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'anonymous' && ($section === 'RED' || $section === 'GREEN' || $section === 'BLUE' || $section === 'PINK' || $section === 'YELLOW' || $section === 'ORANGE' || $section === 'PURPLE' || $section === 'Room058' || $section === 'Room059' || $section === 'Room102' || $section === 'Room133' || $section === 'Room137')",
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        }
+      },
+      "messages": {
+        "$msg": {
+          ".write": "auth != null && auth.token.firebase.sign_in_provider === 'anonymous' && !data.exists()",
+          ".validate": "newData.hasChildren(['sender','text','at']) && (newData.child('sender').val() === '52-Lower' || newData.child('sender').val() === '52-Upper' || newData.child('sender').val() === '52-Checkin' || newData.child('sender').val() === '52Checkout' || newData.child('sender').val() === 'Lab58' || newData.child('sender').val() === 'Lab59' || newData.child('sender').val() === 'Lab102' || newData.child('sender').val() === 'Lab133' || newData.child('sender').val() === 'Lab137' || newData.child('sender').val() === 'Managers') && newData.child('text').isString() && newData.child('text').val().length > 0 && newData.child('text').val().length <= 500 && newData.child('at').isString() && newData.child('at').val().length <= 40",
+          "$other": {
+            ".validate": false
+          },
+          "sender": {
+            ".validate": "newData.isString()"
+          },
+          "text": {
+            ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 500"
+          },
+          "at": {
+            ".validate": "newData.isString() && newData.val().length <= 40"
+          }
+        }
+      }
+    }
+  }
+}
