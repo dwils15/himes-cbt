@@ -1,54 +1,57 @@
-# Himes CBT — Responsive Web App v7.1
+# Himes CBT Web v7.3 — Free-tier Shared Backend
 
-A GitHub Pages-ready, mobile-first web interface with 12 seat sections, manual ✓ and ✕, administrative OPEN/CLOSED, elapsed timers, 12-section request alerts, selectable-sender group chat, quick requests for Managers and 52-Checkin, and a Keep Screen Awake control.
+## Zero-charge-only requirements
 
-## Publish on GitHub Pages
+* **GitHub Pages**: free for a public repository on GitHub Free. Site files are public; never put secrets here.
+* **Firebase Realtime Database**: select the **Spark (no-cost)** plan, and **do not upgrade to Blaze or connect billing**.
+* **Firebase Authentication**: enable **Anonymous** sign-in; no Google or LSU user login is needed by proctors. Free-tier usage limits apply.
+* **No Cloud Functions, paid hosting, paid add-ons, or billing account.** If free quotas are exceeded, access may be restricted until reset; don't automatically upgrade.
+* **Important security note**: anonymous Firebase sign-in is NOT an access barrier. Anyone who knows the website can create an anonymous user and read/change counts or send chat messages. The included rules validate shapes and restrict fields but cannot restrict to actual CBT proctors. Do not use for student data or confidential messages. Seek appropriate LSU authorization before operational deployment.
 
-1. Create a **public** repository such as `himes-cbt` in GitHub. Do not upload any Microsoft credentials, browser cookies, SharePoint authentication data, or other secrets.
-2. Upload **all files in this folder to the repository root** (not the ZIP itself). On GitHub: Add file → Upload files → Commit changes.
-3. Go to **Settings → Pages → Build and deployment → Deploy from a branch → main → / (root) → Save**.
-4. Open `https://YOUR-USERNAME.github.io/himes-cbt/` on any phone, tablet, or computer. On iPhone: Safari → Share → Add to Home Screen.
+## Setup (once)
 
-## Important: demo mode vs. live mode
+1. Sign in at https://console.firebase.google.com/ using a suitably department-managed account. Create project **Himes CBT**. Do NOT enable Google Analytics unless desired; not needed for this app.
+2. Verify **Spark (no-cost)** is selected. Never link billing or choose Blaze.
+3. Under **Build → Realtime Database**, select **Create database**. Choose a nearby supported location. Start in **locked mode** (do NOT use public test mode).
+4. In **Build → Authentication → Sign-in method**, enable **Anonymous**. This signs browsers into Firebase automatically, without personal names or passwords.
+5. In the Realtime Database **Rules** tab, paste the entire contents of `firebase-database.rules.json` and Publish. Those rules allow anonymous Firebase clients, validate selected field types and maximum numeric counts, and deny all other paths.
+6. In **Project settings → General → Your apps**, add a Web app if needed. Copy the **Web API key**. From Realtime Database, copy its **database URL** ending in `firebasedatabase.app` or `firebaseio.com`.
+7. `config.js` is ALREADY CONFIGURED for project `himes-cbt` and its Realtime Database. These are public client identifiers. Do not paste any service-account key or private key.
+8. Upload all website files (`index.html`, `app.js`, `styles.css`, `config.js`, icons and manifest) to the existing public GitHub Pages repository. Keep the rules file in the repository for reference; it is not automatically applied by GitHub.
+9. Open the site in a fresh browser. Header must show **LIVE · CONNECTED**. On two different devices, change a single count on one device and verify it appears on the other after ~10 seconds. Then test messages and request alerts.
 
-The uploaded page works immediately in **DEMO · LOCAL ONLY** mode. Counts, messages, requests and section closures are stored in **this browser's localStorage** only. They DO NOT synchronize across phones, computers, or the existing SharePoint extension. They are NOT real lab counts.
+## What synchronizes
 
-To enable cross-device data, an institutionally approved writable service is required. This app includes a **Firebase Realtime Database REST adapter**, but **no database has been created or configured**. The desktop Edge extension would also need to use the same backend to remain in sync.
+All 12 counts, individual update timestamps, administrative OPEN/CLOSED states, selected-section update requests, and chat messages are stored in `/himesCBT` in Realtime Database. Automatic 20-minute overdue requests use the same shared path. Timers update locally every second. The old SharePoint extension is **not linked** to Firebase and will **not** synchronize with this webpage until separately migrated.
 
-If LSU approves Firebase Realtime Database for these operational counts and chat data:
-1. Create a Firebase project and Realtime Database in a suitable approved project/owner account. Verify the free plan and retention restrictions.
-2. Plan access control. **Anonymous writes are not access controlled**. Anyone with the database URL could potentially impersonate a sender, delete data, or change counts. Do not publish with unrestricted writes unless LSU has formally accepted those risks.
-3. Configure approved Firebase security rules, user authentication and access policy. This basic REST adapter does not implement Firebase sign-in, and cannot use an authenticated-only database without further development.
-4. Edit `config.js` and set `firebaseDatabaseURL` to your HTTPS Realtime Database URL, for example `https://example-default-rtdb.firebaseio.com` (never put a password or private token in `config.js`).
-5. Publish updated `config.js`, and check from two independent devices that values and chat messages synchronize.
+## Costs and limitations
 
-An approval-based backend is strongly recommended, especially for chat. This build stores optional section labels, but not verified personal identities. Do not put student records or sensitive information in chat.
+GitHub Pages and Firebase Spark are free **within their published quotas**, and those quotas can change. Verify current terms before deployment at https://firebase.google.com/pricing and https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits . This does NOT guarantee unlimited free usage forever. Never enable a billing account or select a paid upgrade. Firebase Spark currently offers the default Realtime Database with quotas, including 100 simultaneous connections and limited storage/downloads. Monitor Firebase console usage.
 
-## Seat section behavior
+## Data migration and current demo
 
-The 12 sections are RED, GREEN, BLUE, PINK, YELLOW, ORANGE, PURPLE, Rm 058, Rm 059, Rm 102, Rm 133, Rm 137.
+Local demo data are *not* automatically uploaded to the shared database, and existing SharePoint counts are not migrated by this package. Live starts empty until staff submit counts. This avoids accidentally publishing sample counts as production values.
 
-- `0` or the ✕ button = seats full (shows ✕).
-- ✓ = seats available (stored internally as 99).
-- Positive numbers display numerically; no automatic threshold-based conversion.
-- CLOSED hides the prior displayed count but preserves it for reopening.
-- UPDATE REQUESTS mark only currently open sections. They clear as each requested section is explicitly submitted, even if the count is unchanged.
-- The 7 colored sections retain their established limits. New rooms use a **provisional** range 0–999 because their official capacities were not supplied; `99` remains reserved for ✓.
-- Live elapsed times update locally every second from their stored timestamps.
-- Live server polling is once every 10 seconds while the webpage is visible; demo values are stored locally.
+## Shared deployment safety
 
-## Phone and wake lock
+The selected chat sender label is self-declared, not an identity verification mechanism. An untrusted person visiting the publicly hosted page could impersonate another team. Free anonymous access has no role-based manager enforcement; OPEN/CLOSED buttons are operational labels, not securely restricted to managers. Use this only for non-sensitive lab operations with institutional acceptance of that risk.
 
-The layout adapts to phone (2 columns), tablet (3 columns) and desktop (4 columns). Fullscreen support depends on browser; on iPhone, Add to Home Screen offers standalone mode. The Wake Lock feature works when supported and while the webpage is visible. It cannot override OS-enforced security or device-lock policies.
+## Troubleshooting
 
-## Limits of this build
+* DEMO · LOCAL ONLY: `firebaseDatabaseURL` or `firebaseApiKey` was left blank or the URL was malformed.
+* Firebase anonymous sign-in error: enable Authentication → Anonymous and confirm the Web API key belongs to the same project.
+* Database 401/403: verify rules were published to the correct Realtime Database, and the Firebase config matches it.
+* Chat/counts not syncing: open the same published URL on two devices and check **LIVE · CONNECTED** on both; refresh each.
 
-This is a **web app test release**. It is not yet connected to your production SharePoint list and is not a substitute for the working Edge extension. Test it with nonproduction counts before using it for actual lab operations.
+## v7.3 configuration already completed
 
-## Automatic update requests — v7.1
+- Firebase project ID: `himes-cbt`
+- Database URL: `https://himes-cbt-default-rtdb.firebaseio.com/`
+- Public Firebase web API key is included in `config.js`.
+- You MUST publish `firebase-database.rules.json` manually in the Firebase console. GitHub Pages cannot apply rules.
+- You MUST enable the Anonymous Authentication provider.
+- Deploying the files without those two steps will show an authentication or database error; it will not fall back to deceptive shared data.
 
-When an OPEN section has a valid last-update timestamp that is 20 minutes old, its tile displays a continuously pulsing yellow border/glow and an UPDATE DUE label. The app creates a request for that section using the existing request data model, so the pending request is visible on other connected clients. After that section's count is explicitly submitted again, its last-updated timestamp resets and the warning clears. Repeating the same number still qualifies as a real update.
+## Important limitation: automatic overdue alerts
 
-Sections without timestamps are not automatically marked overdue. Administratively CLOSED sections are excluded. Each overdue section creates one pending request, rather than a new request every second; local elapsed-time displays still update every second, and automatic alert checks run every 5 seconds while the page is visible. Other clients see the request on their next normal synchronization.
-
-**Demo mode remains local-only:** alerts and requests in demo mode are not shared with other devices. The live backend must be configured and approved before this can act as a real cross-workstation notification system.
+The app marks overdue boxes when a browser is actively running the webpage. If all browser windows are closed, no client-side process remains to create new requests; the overdue styling will appear on the next visit. There is no scheduled server job (keeps the project on the Spark plan).

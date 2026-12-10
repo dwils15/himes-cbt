@@ -7,7 +7,8 @@ const LIMIT=[51,53,57,16,37,42,74,999,999,999,999,999];
 const SENDERS=['52-Lower','52-Upper','52-Checkin','52Checkout','Lab58','Lab59','Lab102','Lab133','Lab137','Managers'];
 const $=id=>document.getElementById(id);
 const base=String(window.HIMES_CONFIG?.firebaseDatabaseURL||'').trim().replace(/\/+$/,'');
-const LIVE=/^https:\/\/[a-z0-9.-]+\.(?:firebaseio\.com|firebasedatabase\.app)$/i.test(base);
+const API_KEY=String(window.HIMES_CONFIG?.firebaseApiKey||'').trim();
+const LIVE=/^https:\/\/[a-z0-9.-]+\.(?:firebaseio\.com|firebasedatabase\.app)$/i.test(base)&&!!API_KEY;
 const KEY='himes-cbt-web-demo-v7';const NODE='himesCBT';
 const STALE_AFTER_MS=20*60*1000;
 const init=()=>({sections:Object.fromEntries(IDS.map(id=>[id,{value:null,open:true,updated:null}])),requests:{},messages:[]});
@@ -23,7 +24,41 @@ function pending(id){const stamp=Date.parse(data.requests?.[id]||'');const last=
 function display(id){const s=sec(id);if(!s.open)return 'CLOSED';if(s.value===0)return '✕';if(s.value===99)return '✓';if(Number.isFinite(s.value))return String(s.value).padStart(2,'0');return '—'}
 function notify(message,isError=false){$('notice').textContent=message;$('notice').hidden=!message;if(isError)$('notice').style.background='#63262d';else $('notice').style.background='#47340f'}
 function saveLocal(){localStorage.setItem(KEY,JSON.stringify(data))}
-async function api(path,method='GET',body){const r=await fetch(`${base}/${NODE}/${path}.json`,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});if(!r.ok)throw Error(`Database ${r.status}${r.status===401||r.status===403?' — check database permissions':''}`);if(r.status===204)return null;return r.json()}
+// Firebase Spark-compatible anonymous sign-in. No email, password, or billing required.
+// The refresh token is for this anonymous Firebase identity ONLY, never an LSU account.
+const ANON_KEY='himes-cbt-anonymous-firebase-refresh';
+let authSession=null,authPending=null;
+async function authenticate(forceNew=false){
+ if(authSession&&!forceNew&&Date.now()<authSession.expiry-60000)return authSession.token;
+ if(authPending&&!forceNew)return authPending;
+ authPending=(async()=>{
+   let result=null;
+   const saved=!forceNew?localStorage.getItem(ANON_KEY):null;
+   if(saved){
+     const r=await fetch(`https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(API_KEY)}`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'refresh_token',refresh_token:saved})});
+     if(r.ok){const j=await r.json();result={token:j.id_token,refresh:j.refresh_token,seconds:Number(j.expires_in)||3600}}
+     else localStorage.removeItem(ANON_KEY);
+   }
+   if(!result){
+     const r=await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(API_KEY)}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({returnSecureToken:true})});
+     const j=await r.json();if(!r.ok)throw Error('Firebase anonymous sign-in failed: '+String(j.error?.message||r.status));
+     result={token:j.idToken,refresh:j.refreshToken,seconds:Number(j.expiresIn)||3600};
+   }
+   localStorage.setItem(ANON_KEY,result.refresh);
+   authSession={token:result.token,expiry:Date.now()+result.seconds*1000};
+   return result.token;
+ })();
+ try{return await authPending}finally{authPending=null}
+}
+async function api(path,method='GET',body){
+ const token=await authenticate();
+ const request=async(t)=>fetch(`${base}/${NODE}/${path}.json?auth=${encodeURIComponent(t)}`,{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
+ let r=await request(token);
+ if(r.status===401){authSession=null;r=await request(await authenticate())}
+ if(!r.ok){const response=await r.text().catch(()=> '');throw Error(`Database ${r.status} — ${response.slice(0,150)||'check database rules / configuration'}`)}
+ if(r.status===204)return null;
+ return r.json();
+}
 async function read(){if(LIVE){const result=await api('');const fresh=init();if(result&&typeof result==='object'){
  for(const id of IDS){const s=result.sections?.[id];if(s&&typeof s==='object')fresh.sections[id]={value:Number.isInteger(s.value)?s.value:null,open:s.open!==false,updated:typeof s.updated==='string'?s.updated:null};}
  fresh.requests=result.requests&&typeof result.requests==='object'?result.requests:{};
@@ -53,7 +88,7 @@ async function requestSelected(){const ids=IDS.filter(id=>selected.has(id)&&sec(
 async function wake(toggle){try{if(toggle){if(!('wakeLock' in navigator))throw Error('Wake Lock not supported');lock=await navigator.wakeLock.request('screen')}else{if(lock)await lock.release();lock=null}}catch(e){$('awake').checked=false;notify('Keep Screen Awake unavailable: '+e.message,true)}}
 $('refresh').onclick=()=>run(read);$('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=openChat;$('chatClose').onclick=closeChat;
 $('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').onchange=()=>wake($('awake').checked);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('awake').checked&&!lock)wake(true)});$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('For iPhone full-screen display, use Safari → Share → Add to Home Screen.')}};
-$('storageHint').textContent=LIVE?'Live database configured · check access rules before sharing':'Demo mode: this browser only. Connect a database for live sharing.';render();run(read);// Advance timers locally each second. Recompute overdue styling from saved timestamps,
+$('storageHint').textContent=LIVE?'Firebase Spark · Anonymous connection · Shared counts and chat':'Demo mode: this browser only. Configure free Firebase Spark for sharing.';render();run(read);// Advance timers locally each second. Recompute overdue styling from saved timestamps,
 // without making any network request per second.
 setInterval(()=>{
  document.querySelectorAll('[data-time]').forEach(el=>el.textContent='◷ '+elapsed(sec(el.dataset.time).updated));
