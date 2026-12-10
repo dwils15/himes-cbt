@@ -9,6 +9,7 @@ const $=id=>document.getElementById(id);
 const base=String(window.HIMES_CONFIG?.firebaseDatabaseURL||'').trim().replace(/\/+$/,'');
 const LIVE=/^https:\/\/[a-z0-9.-]+\.(?:firebaseio\.com|firebasedatabase\.app)$/i.test(base);
 const KEY='himes-cbt-web-demo-v7';const NODE='himesCBT';
+const STALE_AFTER_MS=20*60*1000;
 const init=()=>({sections:Object.fromEntries(IDS.map(id=>[id,{value:null,open:true,updated:null}])),requests:{},messages:[]});
 let data=init(),selected=new Set(IDS),dirty=new Map(),sectionChanges=new Map(),lastSeen=null,chatOpen=false,busy=false,lock=null;
 const iso=()=>new Date().toISOString();
@@ -16,6 +17,8 @@ const safeText=(v)=>String(v??'');
 const formatTime=(t)=>{const x=Date.parse(t);return Number.isFinite(x)?new Date(x).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):''};
 const elapsed=(t)=>{if(!t)return '--:--';const ts=Date.parse(t);if(!Number.isFinite(ts))return '--:--';const s=Math.max(0,Math.floor((Date.now()-ts)/1000));return s<3600?`${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`:s<86400?`${Math.floor(s/3600)}h ${String(Math.floor(s%3600/60)).padStart(2,'0')}m`:`${Math.floor(s/86400)}d ${Math.floor(s%86400/3600)}h`};
 const sec=id=>data.sections[id]||{value:null,open:true,updated:null};
+function overdue(id){const s=sec(id);if(!s.open||!s.updated)return false;const stamp=Date.parse(s.updated);return Number.isFinite(stamp)&&Date.now()-stamp>=STALE_AFTER_MS}
+function autoRequestDue(){return IDS.filter(id=>overdue(id)&&!pending(id))}
 function pending(id){const stamp=Date.parse(data.requests?.[id]||'');const last=Date.parse(sec(id).updated||'');return sec(id).open&&Number.isFinite(stamp)&&(!Number.isFinite(last)||last<stamp)}
 function display(id){const s=sec(id);if(!s.open)return 'CLOSED';if(s.value===0)return '✕';if(s.value===99)return '✓';if(Number.isFinite(s.value))return String(s.value).padStart(2,'0');return '—'}
 function notify(message,isError=false){$('notice').textContent=message;$('notice').hidden=!message;if(isError)$('notice').style.background='#63262d';else $('notice').style.background='#47340f'}
@@ -31,7 +34,7 @@ async function read(){if(LIVE){const result=await api('');const fresh=init();if(
 async function updateSection(id,value,open,doUpdate){const old=sec(id);const next={value:doUpdate?value:old.value,open:open===undefined?old.open:open,updated:doUpdate?iso():old.updated};if(LIVE)await api('sections/'+id,'PUT',next);data.sections[id]=next;saveLocal();}
 async function setRequests(ids){const timestamp=iso();if(LIVE){for(const id of ids)await api('requests/'+id,'PUT',timestamp)}else{for(const id of ids)data.requests[id]=timestamp;saveLocal()}for(const id of ids)data.requests[id]=timestamp;}
 async function postMessage(sender,text){const item={sender,text:text.slice(0,500),at:iso()};if(LIVE){await api('messages','POST',item)}else{data.messages.push(item);data.messages=data.messages.slice(-100);saveLocal()}return item;}
-function renderTiles(){const root=$('tiles');root.replaceChildren();for(let i=0;i<IDS.length;i++){const id=IDS[i];const card=document.createElement('div');card.className='tile'+(pending(id)?' pending':'');card.style.background=BG[i];card.style.color=FG[i];const n=document.createElement('div');n.className='name';n.textContent=LABELS[i];const c=document.createElement('div');c.className='count'+(sec(id).open?'':' closed');c.textContent=display(id);const t=document.createElement('div');t.className='age';t.dataset.time=id;t.textContent='◷ '+elapsed(sec(id).updated);card.append(n,c,t);root.append(card)}const actions=document.createElement('div');actions.className='tile actions';actions.innerHTML='<button class="request" id="requestAll">🔔 REQUEST UPDATE</button><button class="edit" id="openEditor">✎ EDIT COUNTS</button>';root.append(actions);$('requestAll').onclick=async()=>{if(!confirm('Request updated counts from every OPEN section?'))return;const ids=IDS.filter(x=>sec(x).open);await run(async()=>{await setRequests(ids);await postMessage('52-Checkin','Please update seat counts for: ALL open sections.');await read()})};$('openEditor').onclick=showEditor;const outstanding=IDS.filter(pending);if(outstanding.length)notify(`🔔 Updated counts requested: ${outstanding.map(x=>LABELS[IDS.indexOf(x)]).join(', ')}`);else notify('');}
+function renderTiles(){const root=$('tiles');root.replaceChildren();for(let i=0;i<IDS.length;i++){const id=IDS[i];const card=document.createElement('div');card.className='tile'+(pending(id)?' pending':'')+(overdue(id)?' overdue':'');card.style.background=BG[i];card.style.color=FG[i];card.dataset.section=id;const n=document.createElement('div');n.className='name';n.textContent=LABELS[i];const c=document.createElement('div');c.className='count'+(sec(id).open?'':' closed');c.textContent=display(id);const t=document.createElement('div');t.className='age';t.dataset.time=id;t.textContent='◷ '+elapsed(sec(id).updated);card.append(n,c,t);root.append(card)}const actions=document.createElement('div');actions.className='tile actions';actions.innerHTML='<button class="request" id="requestAll">🔔 REQUEST UPDATE</button><button class="edit" id="openEditor">✎ EDIT COUNTS</button>';root.append(actions);$('requestAll').onclick=async()=>{if(!confirm('Request updated counts from every OPEN section?'))return;const ids=IDS.filter(x=>sec(x).open);await run(async()=>{await setRequests(ids);await postMessage('52-Checkin','Please update seat counts for: ALL open sections.');await read()})};$('openEditor').onclick=showEditor;const outstanding=IDS.filter(pending);if(outstanding.length)notify(`🔔 Updated counts requested: ${outstanding.map(x=>LABELS[IDS.indexOf(x)]).join(', ')}`);else notify('');}
 function sender(){return $('sender').value}
 function showEditor(){$('editorBackdrop').classList.remove('hidden');renderEditor()}
 function renderEditor(){const host=$('editRows');host.replaceChildren();IDS.forEach((id,i)=>{const open=sectionChanges.has(id)?sectionChanges.get(id):sec(id).open;const row=document.createElement('div');row.className='edit-row';const stripe=document.createElement('span');stripe.className='stripe';stripe.style.background=BG[i];const label=document.createElement('strong');label.textContent=LABELS[i];const input=document.createElement('input');input.type='number';input.inputMode='numeric';input.min='0';input.max=String(LIMIT[i]);input.placeholder=`0–${LIMIT[i]}`;input.disabled=!open;if(dirty.has(id)&&dirty.get(id)!==99)input.value=String(dirty.get(id));const yes=document.createElement('button');yes.className='quick-state';yes.textContent='✓';yes.disabled=!open;const no=document.createElement('button');no.className='quick-state';no.textContent='✕';no.disabled=!open;const toggle=document.createElement('button');toggle.className='switch'+(open?'':' closed');toggle.textContent=open?'OPEN':'CLOSED';toggle.title='Toggle section OPEN/CLOSED';toggle.onclick=()=>{sectionChanges.set(id,!open);if(!open)dirty.delete(id);renderEditor()};const paint=()=>{yes.classList.toggle('chosen',dirty.get(id)===99);no.classList.toggle('chosen',dirty.get(id)===0)};input.oninput=()=>{if(input.value==='')dirty.delete(id);else dirty.set(id,Number(input.value));paint()};yes.onclick=()=>{dirty.set(id,99);input.value='';paint()};no.onclick=()=>{dirty.set(id,0);input.value='0';paint()};paint();row.append(stripe,label,input,yes,no,toggle);host.append(row)})}
@@ -50,5 +53,27 @@ async function requestSelected(){const ids=IDS.filter(id=>selected.has(id)&&sec(
 async function wake(toggle){try{if(toggle){if(!('wakeLock' in navigator))throw Error('Wake Lock not supported');lock=await navigator.wakeLock.request('screen')}else{if(lock)await lock.release();lock=null}}catch(e){$('awake').checked=false;notify('Keep Screen Awake unavailable: '+e.message,true)}}
 $('refresh').onclick=()=>run(read);$('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=openChat;$('chatClose').onclick=closeChat;
 $('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').onchange=()=>wake($('awake').checked);document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('awake').checked&&!lock)wake(true)});$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('For iPhone full-screen display, use Safari → Share → Add to Home Screen.')}};
-$('storageHint').textContent=LIVE?'Live database configured · check access rules before sharing':'Demo mode: this browser only. Connect a database for live sharing.';render();run(read);setInterval(()=>{document.querySelectorAll('[data-time]').forEach(el=>el.textContent='◷ '+elapsed(sec(el.dataset.time).updated))},1000);setInterval(()=>{if(LIVE&&document.visibilityState==='visible'&&!busy)run(read)},10000);
+$('storageHint').textContent=LIVE?'Live database configured · check access rules before sharing':'Demo mode: this browser only. Connect a database for live sharing.';render();run(read);// Advance timers locally each second. Recompute overdue styling from saved timestamps,
+// without making any network request per second.
+setInterval(()=>{
+ document.querySelectorAll('[data-time]').forEach(el=>el.textContent='◷ '+elapsed(sec(el.dataset.time).updated));
+ document.querySelectorAll('[data-section]').forEach(el=>{
+  const id=el.dataset.section;
+  const due=overdue(id);
+  el.classList.toggle('overdue',due);
+  el.classList.toggle('pending',pending(id));
+ });
+},1000);
+// Create a single persistent update request when a section reaches 20 minutes.
+// A request stays outstanding until a new explicit count submission changes its
+// updated timestamp. Polling and timer display changes do NOT reset the clock.
+setInterval(()=>{
+ if(busy||document.visibilityState!=='visible')return;
+ const due=autoRequestDue();if(!due.length)return;
+ run(async()=>{
+  await setRequests(due);
+  renderTiles();
+ });
+},5000);
+setInterval(()=>{if(LIVE&&document.visibilityState==='visible'&&!busy)run(read)},10000);
 })();

@@ -1,4 +1,4 @@
-# Himes CBT — Responsive Web App v7.0
+# Himes CBT — Responsive Web App v7.1
 
 A GitHub Pages-ready, mobile-first web interface with 12 seat sections, manual ✓ and ✕, administrative OPEN/CLOSED, elapsed timers, 12-section request alerts, selectable-sender group chat, quick requests for Managers and 52-Checkin, and a Keep Screen Awake control.
 
@@ -44,3 +44,11 @@ The layout adapts to phone (2 columns), tablet (3 columns) and desktop (4 column
 ## Limits of this build
 
 This is a **web app test release**. It is not yet connected to your production SharePoint list and is not a substitute for the working Edge extension. Test it with nonproduction counts before using it for actual lab operations.
+
+## Automatic update requests — v7.1
+
+When an OPEN section has a valid last-update timestamp that is 20 minutes old, its tile displays a continuously pulsing yellow border/glow and an UPDATE DUE label. The app creates a request for that section using the existing request data model, so the pending request is visible on other connected clients. After that section's count is explicitly submitted again, its last-updated timestamp resets and the warning clears. Repeating the same number still qualifies as a real update.
+
+Sections without timestamps are not automatically marked overdue. Administratively CLOSED sections are excluded. Each overdue section creates one pending request, rather than a new request every second; local elapsed-time displays still update every second, and automatic alert checks run every 5 seconds while the page is visible. Other clients see the request on their next normal synchronization.
+
+**Demo mode remains local-only:** alerts and requests in demo mode are not shared with other devices. The live backend must be configured and approved before this can act as a real cross-workstation notification system.
