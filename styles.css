@@ -48,3 +48,18 @@
 @media(max-width:1100px){.qr-spot span{display:none}}
 @media(max-width:760px){.qr-spot{display:none}}
 @media(max-width:600px){.tile.quick-editing{min-height:211px;padding:7px 5px}.quick-tile-input{font-size:1rem}}
+
+/* v7.9: section-targeted requests for a phone's chat identity */
+.mobile-alert-settings{display:none;flex-basis:100%;gap:8px;align-items:stretch;border:1px solid #425976;background:#15253c;border-radius:12px;padding:12px}
+.mobile-alert-settings label{font-size:.86rem;font-weight:750;color:#dceafa}
+.mobile-alert-settings select{color:#fff;background:#0b172a;border:1px solid #61758f;border-radius:9px;padding:10px;font-size:1rem;width:100%}
+.mobile-alert-settings button{width:100%;font-weight:700}
+.mobile-alert-settings small{font-size:.72rem;color:#b5cfe3;line-height:1.5}
+.mobile-request-banner{position:sticky;top:8px;z-index:65;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 13px;margin:8px 0;background:#372700;border:2px solid #ffdb56;color:#fff4bc;border-radius:12px;box-shadow:0 0 15px #ffdd5540}
+.mobile-request-banner strong{font-size:.94rem}.mobile-request-banner p{margin:4px 0;font-size:.79rem}
+.mobile-request-actions{display:flex;align-items:center;gap:5px;flex-shrink:0}
+.mobile-request-actions button{background:#fff0a4;color:#30230b;border:0;border-radius:8px;padding:8px;font-size:.75rem;font-weight:750}
+.mobile-request-actions button:last-child{background:#674815;color:#fff}
+.watch-dialog{width:min(480px,96vw);max-height:90dvh;overflow:auto;background:#142238;border:1px solid #5b7290;border-radius:15px;padding:19px}
+.watch-dialog .choices{margin-top:14px}.watch-dialog p{font-size:.83rem;color:#cbd8e8;line-height:1.5}
+@media(max-width:760px){.mobile-alert-settings{display:flex;flex-direction:column}}

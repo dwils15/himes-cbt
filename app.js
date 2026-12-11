@@ -5,6 +5,26 @@ const BG=['#e5242e','#10a45c','#2563eb','#efa2cf','#ffdc37','#f5902a','#8a37da',
 const FG=['#fff','#fff','#fff','#171717','#161616','#171717','#fff','#fff','#fff','#fff','#fff','#fff'];
 const LIMIT=[51,53,57,16,37,42,74,999,999,999,999,999];
 const SENDERS=['52-Lower','52-Upper','52-Checkin','52Checkout','Lab58','Lab59','Lab102','Lab133','Lab137','Managers'];
+// Mobile notification targets follow the same identity as the Team Chat sender.
+// Lower/Upper color assignments are site-dependent and can be customized locally.
+const COLOR_IDS=IDS.slice(0,7);
+const DEFAULT_WATCH={
+ '52-Lower':COLOR_IDS,'52-Upper':COLOR_IDS,'52-Checkin':[], '52Checkout':[],
+ 'Lab58':['Room058'],'Lab59':['Room059'],'Lab102':['Room102'],
+ 'Lab133':['Room133'],'Lab137':['Room137'],'Managers':IDS
+};
+const WATCH_KEY='himes-cbt-mobile-watched-v79';
+const ALERT_SEEN_KEY='himes-cbt-mobile-alerts-seen-v79';
+const MOBILE_MAX_WIDTH='(max-width:760px)';
+let watchedOverrides={},alertSeen={};
+try{watchedOverrides=JSON.parse(localStorage.getItem(WATCH_KEY)||'{}')||{}}catch{}
+try{alertSeen=JSON.parse(localStorage.getItem(ALERT_SEEN_KEY)||'{}')||{}}catch{}
+const mobileDevice=()=>matchMedia(MOBILE_MAX_WIDTH).matches||matchMedia('(pointer:coarse)').matches;
+function watchedSections(identity){
+ const custom=watchedOverrides[identity];
+ return (Array.isArray(custom)?custom:(DEFAULT_WATCH[identity]||[])).filter(id=>IDS.includes(id));
+}
+
 const $=id=>document.getElementById(id);
 const base=String(window.HIMES_CONFIG?.firebaseDatabaseURL||'').trim().replace(/\/+$/,'');
 const API_KEY=String(window.HIMES_CONFIG?.firebaseApiKey||'').trim();
@@ -156,7 +176,7 @@ async function read(){if(LIVE){
  fresh.messages=messages&&typeof messages==='object'?Object.values(messages).filter(x=>x&&typeof x.text==='string'&&isChatVisible(x)).sort((a,b)=>String(a.at).localeCompare(String(b.at))):[];
  data=fresh;
  }else{try{const raw=localStorage.getItem(KEY);if(raw){const old=JSON.parse(raw);data={...init(),...old,sections:{...init().sections,...old.sections}}}}catch{data=init()}}
- $('status').textContent=LIVE?'LIVE · CONNECTED':'DEMO · LOCAL ONLY';$('status').className='status '+(LIVE?'live':'demo');$('lastSync').textContent='Updated '+new Date().toLocaleTimeString();render();checkFourHourReset();}
+ $('status').textContent=LIVE?'LIVE · CONNECTED':'DEMO · LOCAL ONLY';$('status').className='status '+(LIVE?'live':'demo');$('lastSync').textContent='Updated '+new Date().toLocaleTimeString();render();checkMobileRequests();checkFourHourReset();}
 // When the webpage is open, remove only messages older than 365 days.
 // Querying old records by timestamp avoids downloading the entire year of chat.
 async function pruneChatIfDue(){
@@ -220,7 +240,7 @@ function updateCurrentTiles(){
   const c=card.querySelector('.count');if(c){c.textContent=display(id);c.classList.toggle('closed',!sec(id).open)}
  }
 }
-function updateRequestNotice(){const outstanding=IDS.filter(pending);if(outstanding.length)notify(`🔔 Updated counts requested: ${outstanding.map(x=>LABELS[IDS.indexOf(x)]).join(', ')}`);else if(!quickEditingId)notify('')}
+function updateRequestNotice(){const scoped=mobileDevice()?new Set(watchedSections(sender())):null;const outstanding=IDS.filter(id=>pending(id)&&(!scoped||scoped.has(id)));if(outstanding.length)notify(`🔔 Updated counts requested: ${outstanding.map(x=>LABELS[IDS.indexOf(x)]).join(', ')}`);else if(!quickEditingId)notify('')}
 function renderTiles(){
  const root=$('tiles');
  const activeEditor=root.querySelector('.tile.quick-editing');
@@ -277,8 +297,117 @@ function closeChat(){
 }
 function toggleChat(){chatOpen?closeChat():openChat()}
 function renderChoices(){const root=$('requestChoices');root.replaceChildren();IDS.forEach((id,i)=>{const label=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(id);cb.onchange=()=>{if(cb.checked)selected.add(id);else selected.delete(id)};label.append(cb,document.createTextNode(' '+LABELS[i]));root.append(label)})}
-function changeSender(){$('quick').classList.toggle('hidden',!['Managers','52-Checkin'].includes(sender()));localStorage.setItem('himes-cbt-sender',sender())}
+function changeSender(){$('quick').classList.toggle('hidden',!['Managers','52-Checkin'].includes(sender()));localStorage.setItem('himes-cbt-sender',sender());if($('mobileStation'))$('mobileStation').value=sender();renderMobileAlertSettings();checkMobileRequests()}
 async function requestSelected(){const ids=IDS.filter(id=>selected.has(id)&&sec(id).open);if(!ids.length){notify('Select at least one OPEN section.');return}const all=IDS.filter(id=>sec(id).open);const text=ids.length===all.length?'Please update seat counts for: ALL open sections.':'Please update seat counts for: '+ids.map(id=>LABELS[IDS.indexOf(id)]).join(', ')+'.';await run(async()=>{await setRequests(ids);await postMessage(sender(),text);await read()})}
+
+// In-page alerts work with the website open. System notifications need an
+// explicit permission grant, and on iOS require an installed Home Screen app.
+let notificationRegistration=null;
+async function prepareNotifications(){
+ if(!('serviceWorker' in navigator))return null;
+ try{
+  notificationRegistration=notificationRegistration||await navigator.serviceWorker.register('./sw.js',{scope:'./'});
+  return notificationRegistration;
+ }catch(e){console.warn('Himes CBT service worker could not be registered:',e);return null}
+}
+async function enableMobileAlerts(){
+ const status=$('mobileAlertStatus');
+ if(!('Notification' in window)){
+  status.textContent='System notifications are unavailable in this browser. In-page alerts will still work while the site is open.';
+  return;
+ }
+ try{
+  await prepareNotifications();
+  const permission=Notification.permission==='default'?await Notification.requestPermission():Notification.permission;
+  if(permission==='granted')status.textContent='Notifications enabled. Leave this page open to receive seat-update requests.';
+  else if(permission==='denied')status.textContent='Notifications blocked. Enable them in your device settings; in-page alerts still work.';
+  else status.textContent='Notification permission was not granted; in-page alerts still work.';
+ }catch(e){status.textContent='Notifications unavailable: '+e.message}
+}
+function renderMobileAlertSettings(){
+ const identity=sender();
+ const watch=watchedSections(identity);
+ if($('mobileStation'))$('mobileStation').value=identity;
+ const current=$('watchSummary');
+ if(current)current.textContent=watch.length?`Alerts for ${watch.map(id=>LABELS[IDS.indexOf(id)]).join(', ')}`:'No sections selected for alerts';
+ const host=$('watchChoices');
+ if(host){
+  host.replaceChildren();
+  IDS.forEach((id,i)=>{
+   const label=document.createElement('label');
+   const box=document.createElement('input');box.type='checkbox';box.checked=watch.includes(id);
+   box.onchange=()=>{
+    const chosen=new Set(watchedSections(identity));
+    if(box.checked)chosen.add(id);else chosen.delete(id);
+    watchedOverrides[identity]=IDS.filter(x=>chosen.has(x));
+    localStorage.setItem(WATCH_KEY,JSON.stringify(watchedOverrides));
+    renderMobileAlertSettings();checkMobileRequests();
+   };
+   label.append(box,document.createTextNode(' '+LABELS[i]));host.append(label);
+  });
+ }
+ if($('mobileAlertStatus')){
+  const has=('Notification' in window);
+  $('mobileAlertStatus').textContent=!has?'In-page alerts available; this browser does not expose system notifications.':
+   Notification.permission==='granted'?'System notifications enabled while this app is open.':
+   Notification.permission==='denied'?'System notifications blocked in device settings; in-page alerts still work.':
+   'Tap Enable notifications to allow device alerts. In-page warnings work without permission.';
+ }
+}
+function showRequestBanner(ids){
+ const label=ids.map(id=>LABELS[IDS.indexOf(id)]).join(', ');
+ $('mobileRequestText').textContent=`Seat-count update requested for ${label}.`;
+ $('mobileRequestBanner').classList.remove('hidden');
+ $('mobileRequestOpen').onclick=()=>{
+  $('mobileRequestBanner').classList.add('hidden');
+  if(ids.length===1)openQuickEdit(ids[0]);else showEditor();
+ };
+}
+async function showSystemAlert(ids){
+ if(!('Notification' in window)||Notification.permission!=='granted')return;
+ const body='Please update seat counts for: '+ids.map(id=>LABELS[IDS.indexOf(id)]).join(', ');
+ try{
+  const registration=await prepareNotifications();
+  if(registration?.showNotification){
+   await registration.showNotification('Himes CBT · Seat update requested',{
+    body,icon:'icon-192.png',badge:'icon-192.png',tag:'himes-seat-request-'+sender(),
+    data:{url:'./'},renotify:true
+   });
+  }else if(!mobileDevice()){
+   new Notification('Himes CBT · Seat update requested',{body});
+  }
+ }catch(e){console.warn('Could not display system notification:',e)}
+}
+function checkMobileRequests(){
+ if(!mobileDevice()||document.visibilityState!=='visible')return;
+ const identity=sender();
+ const watch=new Set(watchedSections(identity));
+ const requested=[];
+ for(const id of IDS){
+  if(!watch.has(id)||!pending(id))continue;
+  const stamped=String(data.requests?.[id]||'');
+  const seenKey=identity+':'+id;
+  if(!stamped||!Number.isFinite(Date.parse(stamped))||stamped===alertSeen[seenKey])continue;
+  if(Number.isFinite(Date.parse(alertSeen[seenKey]||''))&&Date.parse(stamped)<=Date.parse(alertSeen[seenKey]))continue;
+  alertSeen[seenKey]=stamped;requested.push(id);
+ }
+ if(!requested.length)return;
+ localStorage.setItem(ALERT_SEEN_KEY,JSON.stringify(alertSeen));
+ showRequestBanner(requested);
+ // Android/other supporting browsers: a brief double-pulse. Safari on iOS
+ // does not support navigator.vibrate; native notification haptics are OS-managed.
+ if(typeof navigator.vibrate==='function'){
+  try{navigator.vibrate([120,75,120])}catch{}
+ }
+ void showSystemAlert(requested);
+}
+$('mobileRequestDismiss').onclick=()=>$('mobileRequestBanner').classList.add('hidden');
+$('mobileStation').onchange=()=>{$('sender').value=$('mobileStation').value;changeSender()};
+$('mobileEnableAlerts').onclick=enableMobileAlerts;
+$('mobileWatchToggle').onclick=()=>{$('watchPanel').classList.toggle('hidden');renderMobileAlertSettings()};
+$('mobileWatchClose').onclick=()=>$('watchPanel').classList.add('hidden');
+void prepareNotifications();
+
 async function wake(toggle){try{if(toggle){if(!('wakeLock' in navigator))throw Error('Wake Lock not supported');lock=await navigator.wakeLock.request('screen')}else{if(lock)await lock.release();lock=null}}catch(e){$('awake').checked=false;notify('Keep Screen Awake unavailable: '+e.message,true)}}
 $('clearChat').onclick=()=>{
  const cleared=Number(localStorage.getItem(CHAT_CLEARED_KEY)||0);
@@ -307,7 +436,7 @@ $('refresh').onclick=async()=>{
 };$('resetCancel').onclick=cancelFourHourReset;
 $('resetConfirm').onclick=confirmFourHourReset;
 $('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=toggleChat;$('chatClose').onclick=closeChat;
-$('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').checked=localStorage.getItem('himes-cbt-screen-awake')!=='off';
+$('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('mobileStation').replaceChildren(...SENDERS.map(v=>{const opt=document.createElement('option');opt.value=v;opt.textContent=v;return opt}));$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').checked=localStorage.getItem('himes-cbt-screen-awake')!=='off';
 $('awake').onchange=()=>{localStorage.setItem('himes-cbt-screen-awake',$('awake').checked?'on':'off');wake($('awake').checked)};document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('awake').checked&&!lock)wake(true)});$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('For iPhone full-screen display, use Safari → Share → Add to Home Screen.')}};
 // Keep screen awake is ON by default, subject to browser permission and visibility.
 if($('awake').checked)wake(true);
@@ -339,7 +468,7 @@ setInterval(()=>{if(LIVE&&document.visibilityState==='visible'&&!busy)run(read)}
 setInterval(pruneChatIfDue,CHAT_MAINTENANCE_MS);
 // No automatic reset: only show a confirmation after four hours without a count update.
 setInterval(checkFourHourReset,30000);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkFourHourReset()});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkFourHourReset();if(!busy)run(read)}});
 // Remove messages from the visible chat after they age past 16 hours even
 // when the browser is offline; archived backend messages are unaffected.
 setInterval(()=>{if(!busy)renderChat()},60000);
