@@ -6,10 +6,12 @@ const FG=['#fff','#fff','#fff','#171717','#161616','#171717','#fff','#fff','#fff
 const LIMIT=[51,53,57,16,37,42,74,999,999,999,999,999];
 const SENDERS=['52-Lower','52-Upper','52-Checkin','52Checkout','Lab58','Lab59','Lab102','Lab133','Lab137','Managers'];
 // Mobile notification targets follow the same identity as the Team Chat sender.
-// Lower/Upper color assignments are site-dependent and can be customized locally.
+// Floor assignments. They also determine which requests trigger phone alerts.
 const COLOR_IDS=IDS.slice(0,7);
 const DEFAULT_WATCH={
- '52-Lower':COLOR_IDS,'52-Upper':COLOR_IDS,'52-Checkin':[], '52Checkout':[],
+ '52-Lower':['YELLOW','PINK','PURPLE','ORANGE'],
+ '52-Upper':['RED','GREEN','BLUE'],
+ '52-Checkin':[], '52Checkout':[],
  'Lab58':['Room058'],'Lab59':['Room059'],'Lab102':['Room102'],
  'Lab133':['Room133'],'Lab137':['Room137'],'Managers':IDS
 };
@@ -18,6 +20,18 @@ const ALERT_SEEN_KEY='himes-cbt-mobile-alerts-seen-v79';
 const MOBILE_MAX_WIDTH='(max-width:760px)';
 let watchedOverrides={},alertSeen={};
 try{watchedOverrides=JSON.parse(localStorage.getItem(WATCH_KEY)||'{}')||{}}catch{}
+// v7.9 assigned *all seven* colors to Upper and Lower by default.
+// Migrate that old default (including cases saved from the alert selection UI)
+// to the actual floor groups; keep genuinely customized selections intact.
+let watchMigrated=false;
+for(const floor of ['52-Upper','52-Lower']){
+ const previous=watchedOverrides[floor];
+ if(Array.isArray(previous)&&previous.length===COLOR_IDS.length&&
+    COLOR_IDS.every(id=>previous.includes(id))){
+  delete watchedOverrides[floor];watchMigrated=true;
+ }
+}
+if(watchMigrated){try{localStorage.setItem(WATCH_KEY,JSON.stringify(watchedOverrides))}catch{}}
 try{alertSeen=JSON.parse(localStorage.getItem(ALERT_SEEN_KEY)||'{}')||{}}catch{}
 const mobileDevice=()=>matchMedia(MOBILE_MAX_WIDTH).matches||matchMedia('(pointer:coarse)').matches;
 function watchedSections(identity){
@@ -297,8 +311,26 @@ function closeChat(){
 }
 function toggleChat(){chatOpen?closeChat():openChat()}
 function renderChoices(){const root=$('requestChoices');root.replaceChildren();IDS.forEach((id,i)=>{const label=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(id);cb.onchange=()=>{if(cb.checked)selected.add(id);else selected.delete(id)};label.append(cb,document.createTextNode(' '+LABELS[i]));root.append(label)})}
-function changeSender(){$('quick').classList.toggle('hidden',!['Managers','52-Checkin'].includes(sender()));localStorage.setItem('himes-cbt-sender',sender());if($('mobileStation'))$('mobileStation').value=sender();renderMobileAlertSettings();checkMobileRequests()}
-async function requestSelected(){const ids=IDS.filter(id=>selected.has(id)&&sec(id).open);if(!ids.length){notify('Select at least one OPEN section.');return}const all=IDS.filter(id=>sec(id).open);const text=ids.length===all.length?'Please update seat counts for: ALL open sections.':'Please update seat counts for: '+ids.map(id=>LABELS[IDS.indexOf(id)]).join(', ')+'.';await run(async()=>{await setRequests(ids);await postMessage(sender(),text);await read()})}
+// Ask for a station every time the webpage is loaded on a shared workstation.
+// We may remember the last station as a hint, but never silently activate it.
+function changeSender(){
+ const identity=sender();const chosen=SENDERS.includes(identity);
+ $('quick').classList.toggle('hidden',!chosen||!['Managers','52-Checkin'].includes(identity));
+ if(chosen)localStorage.setItem('himes-cbt-sender',identity);
+ $('mobileStation').value=chosen?identity:'';
+ $('stationSelect').value=chosen?identity:'';
+ $('stationPrompt').classList.toggle('selected',chosen);
+ $('stationTitle').textContent=chosen?'✓ Station selected: '+identity:'👋 Select your section/room';
+ $('stationInstructions').textContent=chosen?'Seat-update alerts and chat messages are now associated with '+identity+'. Change this selection when another proctor uses the device.':'Choose your section or room to receive the correct seat-count update alerts. This is also your chat name.';
+ $('stationSelect').setAttribute('aria-invalid',String(!chosen));
+ renderMobileAlertSettings();
+ if(chosen)checkMobileRequests();
+}
+function selectStation(identity){if(!SENDERS.includes(identity))return;$('sender').value=identity;changeSender()}
+function stationOptions(){
+ return [new Option('Select section/room…',''),...SENDERS.map(x=>new Option(x,x))];
+}
+async function requestSelected(){if(!sender()){notify('Please select your section/room before sending a request.');$('stationSelect').focus();return}const ids=IDS.filter(id=>selected.has(id)&&sec(id).open);if(!ids.length){notify('Select at least one OPEN section.');return}const all=IDS.filter(id=>sec(id).open);const text=ids.length===all.length?'Please update seat counts for: ALL open sections.':'Please update seat counts for: '+ids.map(id=>LABELS[IDS.indexOf(id)]).join(', ')+'.';await run(async()=>{await setRequests(ids);await postMessage(sender(),text);await read()})}
 
 // In-page alerts work with the website open. System notifications need an
 // explicit permission grant, and on iOS require an installed Home Screen app.
@@ -381,6 +413,7 @@ async function showSystemAlert(ids){
 function checkMobileRequests(){
  if(!mobileDevice()||document.visibilityState!=='visible')return;
  const identity=sender();
+ if(!SENDERS.includes(identity))return;
  const watch=new Set(watchedSections(identity));
  const requested=[];
  for(const id of IDS){
@@ -402,7 +435,8 @@ function checkMobileRequests(){
  void showSystemAlert(requested);
 }
 $('mobileRequestDismiss').onclick=()=>$('mobileRequestBanner').classList.add('hidden');
-$('mobileStation').onchange=()=>{$('sender').value=$('mobileStation').value;changeSender()};
+$('mobileStation').onchange=()=>selectStation($('mobileStation').value);
+$('stationSelect').onchange=()=>selectStation($('stationSelect').value);
 $('mobileEnableAlerts').onclick=enableMobileAlerts;
 $('mobileWatchToggle').onclick=()=>{$('watchPanel').classList.toggle('hidden');renderMobileAlertSettings()};
 $('mobileWatchClose').onclick=()=>$('watchPanel').classList.add('hidden');
@@ -436,7 +470,7 @@ $('refresh').onclick=async()=>{
 };$('resetCancel').onclick=cancelFourHourReset;
 $('resetConfirm').onclick=confirmFourHourReset;
 $('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=toggleChat;$('chatClose').onclick=closeChat;
-$('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('mobileStation').replaceChildren(...SENDERS.map(v=>{const opt=document.createElement('option');opt.value=v;opt.textContent=v;return opt}));$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').checked=localStorage.getItem('himes-cbt-screen-awake')!=='off';
+$('sender').replaceChildren(...stationOptions());$('mobileStation').replaceChildren(...stationOptions());$('stationSelect').replaceChildren(...stationOptions());$('sender').value='';$('mobileStation').value='';$('stationSelect').value='';$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;if(!sender()){notify('Please select your section/room before sending a message.');$('stationSelect').focus();return}run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').checked=localStorage.getItem('himes-cbt-screen-awake')!=='off';
 $('awake').onchange=()=>{localStorage.setItem('himes-cbt-screen-awake',$('awake').checked?'on':'off');wake($('awake').checked)};document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('awake').checked&&!lock)wake(true)});$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('For iPhone full-screen display, use Safari → Share → Add to Home Screen.')}};
 // Keep screen awake is ON by default, subject to browser permission and visibility.
 if($('awake').checked)wake(true);

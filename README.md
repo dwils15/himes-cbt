@@ -1,35 +1,37 @@
-# Himes CBT Web v7.9 — Mobile section alerts
+## v7.12 wording update
 
-This package replaces the v7.8 GitHub Pages files. No Firebase rule changes, paid services or API credentials are needed.
+On page load, the prompt now says **Select your section/room**; labels and placeholder reflect the same wording. No change to the station options, floor alerts, Firebase schema, or permissions.
 
-## What's new
+# Himes CBT Web v7.12 — 52-Upper / 52-Lower alert routing
 
-- On phones, **My station (chat identity)** uses the same choice as Team Chat’s **Sending as** dropdown.
-- New Firebase update requests for your chosen sections display a yellow in-app banner. Tap **Update now** to edit the requested section(s).
-- Android and other supporting devices receive a short vibration pattern. **Safari on iPhone does not provide `navigator.vibrate()`**; iPhone haptics are system-controlled and cannot be directly triggered by this page.
-- **Enable notifications** requests browser/OS permission and uses the small included `sw.js` service worker to show a device notification when a matching request is seen while the webpage is running.
-- iPhone: Add the web app to the Home Screen and launch it from that icon to request system notifications. Safari browser tabs are not equivalent to an installed Home Screen web app.
-- Requests are checked whenever Firebase is polled (normally about 10 seconds while the page is visible). **This is not remote push**: notifications cannot be guaranteed when the page is closed, asleep or background-suspended. A true push service would need a separate approved server-side sending mechanism.
-- Alert notifications are deduplicated by station, section and request timestamp. Earlier requests do not repeatedly buzz on every 10-second refresh.
+## What changed
 
-## Default station-to-section mappings
+The mobile **My station (chat identity)** selector now defaults to these floor assignments:
 
-- Lab58 => Rm 058; Lab59 => Rm 059; Lab102 => Rm 102; Lab133 => Rm 133; Lab137 => Rm 137.
-- 52-Lower, 52-Upper => all seven color sections, **until configured**; the room/color floor assignment was not provided.
-- Managers => all 12 sections (can be customized).
-- 52-Checkin and 52Checkout => none by default (they are typically request senders; can be customized).
+- **52-Upper:** RED, GREEN, BLUE.
+- **52-Lower:** YELLOW, PINK, PURPLE, ORANGE.
+- **Lab58 / Lab59 / Lab102 / Lab133 / Lab137:** each monitors its matching room.
+- **Managers:** all 12 sections. **52-Checkin / 52Checkout:** none by default.
 
-Tap **Choose alert sections** on your phone to select exactly which sections that device will monitor. The choice is saved locally per chat identity; it does not change Firebase or other proctors' choices.
+A Firebase **REQUEST UPDATE** for one or more sections notifies phones whose selected station monitors at least one of those sections. Requests for all open sections notify both floors and individual labs. A request for BLUE alone will not alert 52-Lower; one for PINK alone will not alert 52-Upper.
 
-## Deployment
+The new floor groupings replace the old v7.9 **all seven colors** defaults. Existing device-specific custom selections are preserved unless they were exactly the old all-seven-colors setting; those are migrated to the new floor group.
 
-1. Extract this ZIP, upload **all** extracted files to the root of the existing GitHub Pages repository, replacing older versions. Include the new `sw.js` file.
-2. Refresh the website and confirm **Web v7.9**.
-3. On a phone, select **My station** and adjust **Choose alert sections** as needed.
-4. On iPhone, open Safari, Share > Add to Home Screen, then open Himes CBT from the installed icon. Tap **Enable notifications** and approve permission (if prompted).
-5. Test by having 52-Checkin or Managers request a specific section while another phone, configured for that section, has the app open.
-6. No Firebase rules change required. This continues using existing `himesCBT/requests` timestamps and the existing seat-count data.
+**Choose alert sections** on a phone still lets an individual proctor override the defaults for that device. This selection is local to that device and is not a verified user role.
 
-## Free-tier and security notes
+Requests continue using `himesCBT/requests` timestamps in Firebase. They trigger an in-page banner and, where allowed, a system notification while the webpage is active. `navigator.vibrate()` works on supporting Android browsers; iPhone Safari does not expose it. A PWA on the Home Screen may show iOS notifications with system-controlled haptics; notifications while the app is closed are not implemented.
 
-Firebase Realtime Database Spark and GitHub Pages remain the only hosting/data dependencies. No new paid API is introduced. Anonymous Firebase accounts are still not identity verified, so staff must not treat the chosen station label as an authenticated user identity.
+## Deploy
+
+1. Extract this ZIP and upload all files to the **root** of your existing `himes-cbt` GitHub repository, replacing files with the same names. **Do not upload the ZIP itself.**
+2. Refresh your webpage and confirm that it shows **Web v7.12**.
+3. On a phone, select **52-Upper** and request RED from another device. Confirm the alert appears. Then request PINK and verify it does not alert Upper.
+4. Select **52-Lower**, request PINK, and confirm the alert appears. Then request RED and verify it does not alert Lower.
+5. Verify a Lab58 phone still receives a request for **Rm 058**.
+
+**No Firebase rules or database updates are needed.** The current configuration, counts, history, QR code, notifications, 16-hour visible chat, 365-day retention and other controls remain unchanged. GitHub Pages and Firebase Spark remain no-cost within their free-tier limits.
+
+
+## New in v7.12: Select your section/room when the page opens
+
+Every time the webpage is loaded, a highlighted **My station (chat identity)** selector appears directly under the header. Staff must select one of the ten roles before sending chat messages or receiving section-specific alerts. The same selection updates the existing phone and chat selectors. The previously used station is **not automatically selected** on shared lab computers. The yellow prompt turns green once a station has been chosen and can be changed any time. No Firebase database or rules changes are needed.

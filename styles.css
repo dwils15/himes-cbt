@@ -63,3 +63,20 @@
 .watch-dialog{width:min(480px,96vw);max-height:90dvh;overflow:auto;background:#142238;border:1px solid #5b7290;border-radius:15px;padding:19px}
 .watch-dialog .choices{margin-top:14px}.watch-dialog p{font-size:.83rem;color:#cbd8e8;line-height:1.5}
 @media(max-width:760px){.mobile-alert-settings{display:flex;flex-direction:column}}
+
+
+/* v7.11 – explicit station selection on every page load; common to desktop and phone. */
+.station-prompt{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 16px;margin:0 0 12px;border-radius:13px;border:2px solid #fbd34b;background:#423514;color:#fff5ce;box-shadow:0 0 0 2px #eabf3226;animation:stationAttention 2s ease-in-out infinite}
+.station-prompt-text{display:flex;flex-direction:column;gap:4px;min-width:0}
+.station-prompt-text strong{font-size:.98rem;color:#fff2b1}
+.station-prompt-text span{font-size:.79rem;line-height:1.35;color:#fff5dc}
+.station-prompt-control{display:flex;flex-direction:column;flex:0 0 min(265px,45%);gap:5px;color:#fff4c4;font-weight:750;font-size:.78rem}
+.station-prompt-control select{width:100%;padding:11px 12px;background:#fff;color:#172236;font-size:.98rem;font-weight:700;border:3px solid #f7c84b;border-radius:10px;outline-offset:3px;cursor:pointer}
+.station-prompt.selected{border-color:#2b6b57;background:#143328;color:#e6fff1;box-shadow:none;animation:none;padding:8px 13px}
+.station-prompt.selected .station-prompt-text strong{font-size:.83rem;color:#9ef4c5}
+.station-prompt.selected .station-prompt-text span{font-size:.72rem;color:#c8e8d7}
+.station-prompt.selected .station-prompt-control{font-size:.7rem;color:#b7e4d1}
+.station-prompt.selected select{padding:6px 10px;border:1px solid #6db999;background:#102a20;color:#e8fff2;font-size:.85rem}
+@keyframes stationAttention{0%,100%{box-shadow:0 0 0 2px #ffdc4930}50%{box-shadow:0 0 0 5px #ffdc4966,0 0 20px #ffdc4940}}
+@media(max-width:650px){.station-prompt{align-items:stretch;flex-direction:column;gap:10px}.station-prompt-control{flex:auto;width:100%}.station-prompt.selected{gap:5px}.station-prompt.selected .station-prompt-text span{display:none}}
+@media(prefers-reduced-motion:reduce){.station-prompt{animation:none}}
