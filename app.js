@@ -68,6 +68,26 @@ const sec=id=>data.sections[id]||{value:null,open:true,updated:null};
 function overdue(id){const s=sec(id);if(!s.open||!s.updated)return false;const stamp=Date.parse(s.updated);return Number.isFinite(stamp)&&Date.now()-stamp>=STALE_AFTER_MS}
 function autoRequestDue(){return IDS.filter(id=>overdue(id)&&!pending(id))}
 function pending(id){const stamp=Date.parse(data.requests?.[id]||'');const last=Date.parse(sec(id).updated||'');return sec(id).open&&Number.isFinite(stamp)&&(!Number.isFinite(last)||last<stamp)}
+// The selected chat identity also routes page and device notifications.
+const ORIGINAL_TITLE=document.title;
+let attentionTick=false;
+function myPendingIds(){
+ const identity=sender();
+ if(!SENDERS.includes(identity))return [];
+ const watch=new Set(watchedSections(identity));
+ return IDS.filter(id=>watch.has(id)&&pending(id));
+}
+function updateAttention(){
+ const assigned=new Set(myPendingIds());
+ document.querySelectorAll('[data-section]').forEach(tile=>tile.classList.toggle('alert-target',assigned.has(tile.dataset.section)));
+ document.documentElement.classList.toggle('has-station-request',assigned.size>0);
+ // A changing tab title catches desktop attention when another tab has focus.
+ // The browser may throttle background animation; it is not used for delivery.
+ if(document.hidden&&assigned.size){
+  document.title=attentionTick?'🔔 UPDATE REQUESTED · Himes CBT':ORIGINAL_TITLE;
+ }else{document.title=ORIGINAL_TITLE;}
+}
+
 // Only a successful explicit seat-count submission advances a section's `updated` time.
 // Use the newest of those persisted timestamps across all 12 sections for inactivity.
 function newestCountUpdate(){
@@ -190,7 +210,7 @@ async function read(){if(LIVE){
  fresh.messages=messages&&typeof messages==='object'?Object.values(messages).filter(x=>x&&typeof x.text==='string'&&isChatVisible(x)).sort((a,b)=>String(a.at).localeCompare(String(b.at))):[];
  data=fresh;
  }else{try{const raw=localStorage.getItem(KEY);if(raw){const old=JSON.parse(raw);data={...init(),...old,sections:{...init().sections,...old.sections}}}}catch{data=init()}}
- $('status').textContent=LIVE?'LIVE · CONNECTED':'DEMO · LOCAL ONLY';$('status').className='status '+(LIVE?'live':'demo');$('lastSync').textContent='Updated '+new Date().toLocaleTimeString();render();checkMobileRequests();checkFourHourReset();}
+ $('status').textContent=LIVE?'LIVE · CONNECTED':'DEMO · LOCAL ONLY';$('status').className='status '+(LIVE?'live':'demo');$('lastSync').textContent='Updated '+new Date().toLocaleTimeString();render();updateEditorRequestFlags();checkSectionRequests();updateAttention();checkFourHourReset();}
 // When the webpage is open, remove only messages older than 365 days.
 // Querying old records by timestamp avoids downloading the entire year of chat.
 async function pruneChatIfDue(){
@@ -262,7 +282,7 @@ function renderTiles(){
  root.replaceChildren();
  for(let i=0;i<IDS.length;i++){
   const id=IDS[i];const editing=quickEditingId===id;
-  const card=document.createElement('div');card.className='tile section-tile'+(pending(id)?' pending':'')+(overdue(id)?' overdue':'');
+  const card=document.createElement('div');card.className='tile section-tile'+(pending(id)?' pending':'')+(overdue(id)?' overdue':'')+(myPendingIds().includes(id)?' alert-target':'');
   card.style.background=BG[i];card.style.color=FG[i];card.dataset.section=id;
   if(editing){addQuickTileControls(card,id,i)}else{
    const n=document.createElement('div');n.className='name';n.textContent=LABELS[i];
@@ -280,8 +300,21 @@ function renderTiles(){
  updateRequestNotice();
 }
 function sender(){return $('sender').value}
+function updateEditorRequestFlags(){
+ // Keep input fields and unsaved changes untouched when Firebase updates.
+ for(const row of document.querySelectorAll('.edit-row[data-editor-section]')){
+  const id=row.dataset.editorSection;
+  const needed=pending(id);
+  row.classList.toggle('edit-requested',needed);
+  const badge=row.querySelector('.edit-request-badge');
+  if(badge)badge.classList.toggle('hidden',!needed);
+ }
+}
 function showEditor(){$('editorBackdrop').classList.remove('hidden');renderEditor()}
-function renderEditor(){const host=$('editRows');host.replaceChildren();IDS.forEach((id,i)=>{const open=sectionChanges.has(id)?sectionChanges.get(id):sec(id).open;const row=document.createElement('div');row.className='edit-row';const stripe=document.createElement('span');stripe.className='stripe';stripe.style.background=BG[i];const label=document.createElement('strong');label.textContent=LABELS[i];const input=document.createElement('input');input.type='number';input.inputMode='numeric';input.min='0';input.max=String(LIMIT[i]);input.placeholder=`0–${LIMIT[i]}`;input.disabled=!open;if(dirty.has(id)&&dirty.get(id)!==99)input.value=String(dirty.get(id));const yes=document.createElement('button');yes.className='quick-state';yes.textContent='✓';yes.disabled=!open;const no=document.createElement('button');no.className='quick-state';no.textContent='✕';no.disabled=!open;const toggle=document.createElement('button');toggle.className='switch'+(open?'':' closed');toggle.textContent=open?'OPEN':'CLOSED';toggle.title='Toggle section OPEN/CLOSED';toggle.onclick=()=>{sectionChanges.set(id,!open);if(!open)dirty.delete(id);renderEditor()};const paint=()=>{yes.classList.toggle('chosen',dirty.get(id)===99);no.classList.toggle('chosen',dirty.get(id)===0)};input.oninput=()=>{if(input.value==='')dirty.delete(id);else dirty.set(id,Number(input.value));paint()};yes.onclick=()=>{dirty.set(id,99);input.value='';paint()};no.onclick=()=>{dirty.set(id,0);input.value='0';paint()};paint();row.append(stripe,label,input,yes,no,toggle);host.append(row)})}
+function renderEditor(){const host=$('editRows');host.replaceChildren();IDS.forEach((id,i)=>{const open=sectionChanges.has(id)?sectionChanges.get(id):sec(id).open;const row=document.createElement('div');row.className='edit-row';row.dataset.editorSection=id;const stripe=document.createElement('span');stripe.className='stripe';stripe.style.background=BG[i];const label=document.createElement('div');label.className='edit-label';
+ const labelText=document.createElement('strong');labelText.textContent=LABELS[i];label.append(labelText);
+ const request=document.createElement('span');request.className='edit-request-badge'+(pending(id)?'':' hidden');request.textContent='🔔 UPDATE REQUESTED';request.setAttribute('aria-label','Update requested for '+LABELS[i]);label.append(request);row.classList.toggle('edit-requested',pending(id));
+ const input=document.createElement('input');input.type='number';input.inputMode='numeric';input.min='0';input.max=String(LIMIT[i]);input.placeholder=`0–${LIMIT[i]}`;input.disabled=!open;if(dirty.has(id)&&dirty.get(id)!==99)input.value=String(dirty.get(id));const yes=document.createElement('button');yes.className='quick-state';yes.textContent='✓';yes.disabled=!open;const no=document.createElement('button');no.className='quick-state';no.textContent='✕';no.disabled=!open;const toggle=document.createElement('button');toggle.className='switch'+(open?'':' closed');toggle.textContent=open?'OPEN':'CLOSED';toggle.title='Toggle section OPEN/CLOSED';toggle.onclick=()=>{sectionChanges.set(id,!open);if(!open)dirty.delete(id);renderEditor()};const paint=()=>{yes.classList.toggle('chosen',dirty.get(id)===99);no.classList.toggle('chosen',dirty.get(id)===0)};input.oninput=()=>{if(input.value==='')dirty.delete(id);else dirty.set(id,Number(input.value));paint()};yes.onclick=()=>{dirty.set(id,99);input.value='';paint()};no.onclick=()=>{dirty.set(id,0);input.value='0';paint()};paint();row.append(stripe,label,input,yes,no,toggle);host.append(row)})}
 function closeEditor(){$('editorBackdrop').classList.add('hidden');$('editError').textContent=''}
 async function run(work){if(busy)return;busy=true;try{await work()}catch(e){notify('Action failed: '+e.message,true);$('status').textContent=LIVE?'CONNECTION ERROR':'DEMO · LOCAL ONLY';$('status').className='status error';$('editError').textContent=e.message}finally{busy=false}}
 async function saveEditor(){const updates=[];for(const id of IDS){const state=sectionChanges.has(id)?sectionChanges.get(id):sec(id).open;const value=dirty.get(id);if(value!==undefined){const ix=IDS.indexOf(id);if(!state){$('editError').textContent=`${LABELS[ix]} is CLOSED`;return}if(!Number.isInteger(value)||value<0||(value>LIMIT[ix]&&value!==99)){ $('editError').textContent=`Invalid value for ${LABELS[ix]}`;return}}
@@ -324,7 +357,7 @@ function changeSender(){
  $('stationInstructions').textContent=chosen?'Seat-update alerts and chat messages are now associated with '+identity+'. Change this selection when another proctor uses the device.':'Choose your section or room to receive the correct seat-count update alerts. This is also your chat name.';
  $('stationSelect').setAttribute('aria-invalid',String(!chosen));
  renderMobileAlertSettings();
- if(chosen)checkMobileRequests();
+ if(chosen)checkSectionRequests();
 }
 function selectStation(identity){if(!SENDERS.includes(identity))return;$('sender').value=identity;changeSender()}
 function stationOptions(){
@@ -351,9 +384,10 @@ async function enableMobileAlerts(){
  try{
   await prepareNotifications();
   const permission=Notification.permission==='default'?await Notification.requestPermission():Notification.permission;
-  if(permission==='granted')status.textContent='Notifications enabled. Leave this page open to receive seat-update requests.';
+  if(permission==='granted')status.textContent='Device alerts enabled while this webpage can run. Closed/suspended apps require server push.';
   else if(permission==='denied')status.textContent='Notifications blocked. Enable them in your device settings; in-page alerts still work.';
   else status.textContent='Notification permission was not granted; in-page alerts still work.';
+  const desk=$('desktopAlertStatus');if(desk)desk.textContent=status.textContent;
  }catch(e){status.textContent='Notifications unavailable: '+e.message}
 }
 function renderMobileAlertSettings(){
@@ -373,7 +407,7 @@ function renderMobileAlertSettings(){
     if(box.checked)chosen.add(id);else chosen.delete(id);
     watchedOverrides[identity]=IDS.filter(x=>chosen.has(x));
     localStorage.setItem(WATCH_KEY,JSON.stringify(watchedOverrides));
-    renderMobileAlertSettings();checkMobileRequests();
+    renderMobileAlertSettings();checkSectionRequests();
    };
    label.append(box,document.createTextNode(' '+LABELS[i]));host.append(label);
   });
@@ -381,9 +415,9 @@ function renderMobileAlertSettings(){
  if($('mobileAlertStatus')){
   const has=('Notification' in window);
   $('mobileAlertStatus').textContent=!has?'In-page alerts available; this browser does not expose system notifications.':
-   Notification.permission==='granted'?'System notifications enabled while this app is open.':
+   Notification.permission==='granted'?'Device notifications enabled while this app can run.':
    Notification.permission==='denied'?'System notifications blocked in device settings; in-page alerts still work.':
-   'Tap Enable notifications to allow device alerts. In-page warnings work without permission.';
+   'Enable notifications for alerts when you switch tabs. Background delivery depends on device support.';
  }
 }
 function showRequestBanner(ids){
@@ -403,21 +437,18 @@ async function showSystemAlert(ids){
   if(registration?.showNotification){
    await registration.showNotification('Himes CBT · Seat update requested',{
     body,icon:'icon-192.png',badge:'icon-192.png',tag:'himes-seat-request-'+sender(),
-    data:{url:'./'},renotify:true
+    data:{url:'./'},renotify:false,silent:true
    });
   }else if(!mobileDevice()){
-   new Notification('Himes CBT · Seat update requested',{body});
+   new Notification('Himes CBT · Seat update requested',{body,silent:true});
   }
  }catch(e){console.warn('Could not display system notification:',e)}
 }
-function checkMobileRequests(){
- if(!mobileDevice()||document.visibilityState!=='visible')return;
+function checkSectionRequests(){
  const identity=sender();
  if(!SENDERS.includes(identity))return;
- const watch=new Set(watchedSections(identity));
  const requested=[];
- for(const id of IDS){
-  if(!watch.has(id)||!pending(id))continue;
+ for(const id of myPendingIds()){
   const stamped=String(data.requests?.[id]||'');
   const seenKey=identity+':'+id;
   if(!stamped||!Number.isFinite(Date.parse(stamped))||stamped===alertSeen[seenKey])continue;
@@ -426,18 +457,25 @@ function checkMobileRequests(){
  }
  if(!requested.length)return;
  localStorage.setItem(ALERT_SEEN_KEY,JSON.stringify(alertSeen));
- showRequestBanner(requested);
- // Android/other supporting browsers: a brief double-pulse. Safari on iOS
- // does not support navigator.vibrate; native notification haptics are OS-managed.
- if(typeof navigator.vibrate==='function'){
-  try{navigator.vibrate([120,75,120])}catch{}
+ // Keep the page banner for visible, matching-station requests.
+ // The desktop's tile and tab attention operate independently.
+ if(document.visibilityState==='visible')showRequestBanner(requested);
+ if(mobileDevice()&&typeof navigator.vibrate==='function'){
+  // Browser vibration is independent of silent system notifications. Some
+  // browsers suppress vibration when a page is backgrounded.
+  try{navigator.vibrate(150)}catch{}
  }
- void showSystemAlert(requested);
+ // On desktop, use a silent system notification primarily when the user
+ // is away from this tab. On phones, ask for a system notification whenever
+ // supported because the app may be minimized between polls.
+ if(mobileDevice()||document.visibilityState!=='visible')void showSystemAlert(requested);
+ updateAttention();
 }
 $('mobileRequestDismiss').onclick=()=>$('mobileRequestBanner').classList.add('hidden');
 $('mobileStation').onchange=()=>selectStation($('mobileStation').value);
 $('stationSelect').onchange=()=>selectStation($('stationSelect').value);
 $('mobileEnableAlerts').onclick=enableMobileAlerts;
+$('desktopEnableAlerts').onclick=enableMobileAlerts;
 $('mobileWatchToggle').onclick=()=>{$('watchPanel').classList.toggle('hidden');renderMobileAlertSettings()};
 $('mobileWatchClose').onclick=()=>$('watchPanel').classList.add('hidden');
 void prepareNotifications();
@@ -486,6 +524,7 @@ setInterval(()=>{
   el.classList.toggle('overdue',due);
   el.classList.toggle('pending',pending(id));
  });
+ attentionTick=!attentionTick;updateAttention();
 },1000);
 // Create a single persistent update request when a section reaches 20 minutes.
 // A request stays outstanding until a new explicit count submission changes its
@@ -498,11 +537,12 @@ setInterval(()=>{
   renderTiles();
  });
 },5000);
-setInterval(()=>{if(LIVE&&document.visibilityState==='visible'&&!busy)run(read)},10000);
+// Best-effort checks in background tabs: mobile OSs may suspend the page.
+setInterval(()=>{if(LIVE&&!busy)run(read)},10000);
 setInterval(pruneChatIfDue,CHAT_MAINTENANCE_MS);
 // No automatic reset: only show a confirmation after four hours without a count update.
 setInterval(checkFourHourReset,30000);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkFourHourReset();if(!busy)run(read)}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){checkFourHourReset();if(!busy)run(read)}updateAttention()});
 // Remove messages from the visible chat after they age past 16 hours even
 // when the browser is offline; archived backend messages are unaffected.
 setInterval(()=>{if(!busy)renderChat()},60000);

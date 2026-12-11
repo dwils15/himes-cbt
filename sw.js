@@ -1,4 +1,4 @@
-/* Himes CBT v7.10 - local notifications while the web app is open.
+/* Himes CBT v7.13 - local notifications while the web app is open.
    No push subscription, camera data or authentication data is stored here. */
 self.addEventListener('notificationclick', event => {
  event.notification.close();

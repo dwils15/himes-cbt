@@ -80,3 +80,14 @@
 @keyframes stationAttention{0%,100%{box-shadow:0 0 0 2px #ffdc4930}50%{box-shadow:0 0 0 5px #ffdc4966,0 0 20px #ffdc4940}}
 @media(max-width:650px){.station-prompt{align-items:stretch;flex-direction:column;gap:10px}.station-prompt-control{flex:auto;width:100%}.station-prompt.selected{gap:5px}.station-prompt.selected .station-prompt-text span{display:none}}
 @media(prefers-reduced-motion:reduce){.station-prompt{animation:none}}
+
+/* v7.13: targeted requests pulse on desktop, including the editor. */
+@keyframes himesStationPulse{0%,100%{box-shadow:0 0 0 2px #ffe45d,0 0 5px #ffde4c55}50%{box-shadow:0 0 0 6px #ffe45d,0 0 25px #ffe45da8}}
+@media(min-width:761px){.tile.pending.alert-target:not(.quick-editing){animation:himesStationPulse 1.65s ease-in-out infinite;z-index:2;outline:3px solid #fff2a0;outline-offset:0}}
+.edit-row.edit-requested{background:#453818;border:1px solid #dca92d;box-shadow:inset 3px 0 0 #ffd84a}
+.edit-label{min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:3px}
+.edit-request-badge{font-size:.59rem;font-weight:850;letter-spacing:.012em;line-height:1.2;white-space:normal;padding:3px 5px;border-radius:5px;background:#f9dc52;color:#302400}
+.desktop-alerts-button{font-size:.78rem}
+.desktop-alert-status{font-size:.68rem;color:#a7c0d9;max-width:310px}
+@media(max-width:760px){.desktop-alerts-button,.desktop-alert-status{display:none}}
+@media(prefers-reduced-motion:reduce){.tile.pending.alert-target:not(.quick-editing){animation:none;box-shadow:0 0 0 4px #ffe45d}}
