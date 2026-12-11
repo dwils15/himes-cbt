@@ -1,4 +1,27 @@
-# Himes CBT Web v7.5 — 365-day backend storage / 16-hour visible chat
+# Himes CBT Web v7.8 — Quick edit, mobile QR, clear chat view
+
+## New
+
+- **Tap or click any of the 12 seat-count tiles** to edit that section directly in place. Type a number, or choose ✓ (available) / ✕ (full), then Save. Typing 0 also means full. The tile preserves its original color. CLOSED sections cannot be changed without reopening in the full editor.
+- **Mobile QR code** is shown in the desktop page header. Scanning it opens https://dwils15.github.io/himes-cbt/ . Click it to enlarge the QR code and copy the link. The QR code is static and local, so it works without an external QR-generation service.
+- **Clear view** in Team Chat hides visible chat only on the current browser. The button changes to **Show history** so messages from the last 16 hours can be restored. Firebase storage and other workstations are unaffected; the 365-day backend retention remains in place.
+- Existing 4-hour reset confirmation, 20-minute overdue pulse, 10-second synchronization, live Firebase chat, default Screen Awake, and responsive design are preserved.
+
+## Deploy
+
+1. Unzip this package and upload its contents to the **root** of the existing `himes-cbt` GitHub repository, replacing v7.7 files. Include `himes-mobile-qr.png` along with `app.js`, `styles.css`, `index.html`, `config.js`, manifest, and icons.
+2. Refresh https://dwils15.github.io/himes-cbt/ after GitHub Pages deploys. Confirm **Web v7.8** appears in the header.
+3. Tap RED; enter a test count and Save, then confirm it appears on your phone. Test the QR code from a different phone. Test Clear view and Show history.
+4. **No Firebase Rules changes are needed for v7.8.** The included rules are reference only; do not publish them again unless needed.
+
+## Security and free plan
+
+- Same existing Firebase Realtime Database (Spark), anonymous client identity, and GitHub Pages. No new charges or third-party QR services.
+- There is **no verified staff-only authorization** with anonymous access. Anyone who learns the URL could submit counts or impersonate a role in chat.
+
+---
+
+# Himes CBT Web v7.7 — 365-day backend storage / 16-hour visible chat
 
 ## Screen and header controls
 
@@ -19,7 +42,7 @@
 
 1. In Firebase Console -> Realtime Database -> **Rules**, paste `firebase-database.rules.json` from this package and **Publish**. This adds `.indexOn: ["at"]` so the time-filtered queries run efficiently.
 2. In GitHub, replace the existing web files with the contents of this ZIP (including `app.js`, `index.html`, etc.). The rules JSON in GitHub is reference only: GitHub cannot publish Firebase rules.
-3. Load the site and confirm the version says **Web v7.5** and the status is **LIVE · CONNECTED**.
+3. Load the site and confirm the version says **Web v7.7** and the status is **LIVE · CONNECTED**.
 4. Test a new chat message on two devices. Messages older than 16 hours should no longer be displayed but will remain stored in Firebase for 365 days.
 
 ## Costs and storage
@@ -85,3 +108,21 @@ The selected chat sender label is self-declared, not an identity verification me
 ## Important limitation: automatic overdue alerts
 
 The app marks overdue boxes when a browser is actively running the webpage. If all browser windows are closed, no client-side process remains to create new requests; the overdue styling will appear on the next visit. There is no scheduled server job (keeps the project on the Spark plan).
+
+
+## v7.7: Header button fix
+- **↻ Refresh** shows a persistent "Refreshed HH:MM:SS" confirmation in the header; it remains visible until the next manual refresh.
+- **💬 Chat** closes and restores the sidebar on desktop; its icon switches to ✕ while the chat is open. On small displays it toggles the full-screen chat panel.
+- Version query strings on `app.js` and `styles.css` force browsers to load the updated files after GitHub Pages deploys. No database or Firebase rules changes are needed for this update.
+
+
+## v7.7 – Four-hour inactivity confirmation
+
+The website checks the newest `updated` timestamp across the 12 sections. If **no seat count was submitted in the last four hours**, the active page displays a confirmation dialog with **Reset all counts** and **Cancel**. Background data polling, chat, and administrative OPEN/CLOSED changes do not reset the four-hour clock.
+
+- **Reset all counts:** writes `null` to all 12 section values and their update timestamps, and removes pending update-request flags. This resets the dashboard for every connected device without affecting OPEN/CLOSED settings or chat history. A single Firebase multi-path `PATCH` is used.
+- **Cancel:** does not alter Firebase data and prevents that browser from reprompting for the same inactivity event until a new seat count is submitted. Another workstation may still show its own confirmation.
+- **Safety:** the application checks Firebase again immediately before clearing; if another workstation saved a new count in the meantime, it cancels the reset.
+- **No activity record:** no prompt is displayed until a section has a valid saved update time.
+
+The reset uses existing per-section and per-request Firebase rules. No new rules are required. This prompt appears only when the page is open and visible; GitHub Pages has no paid server-side scheduler.

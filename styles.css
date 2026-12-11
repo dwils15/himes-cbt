@@ -7,3 +7,44 @@
 
 /* Desktop chat toggles with the top-right message icon. */
 @media(min-width:1051px){.dashboard.chat-hidden{grid-template-columns:minmax(0,1fr)}.dashboard.chat-hidden .chat-panel{display:none}}
+
+/* v7.6: reliably hide the desktop panel, and provide visible manual refresh feedback. */
+.refresh-feedback{font-size:.72rem;color:#9de6bd;min-width:0;white-space:nowrap;font-variant-numeric:tabular-nums}
+@media (min-width:1051px){.dashboard.chat-hidden #chatPanel{display:none!important}.dashboard.chat-hidden{grid-template-columns:minmax(0,1fr)!important}}
+@media (max-width:760px){.refresh-feedback{font-size:.64rem}.header-actions{flex-wrap:wrap;justify-content:flex-end}}
+
+/* v7.7 – Non-destructive prompt before clearing idle seat counts */
+.reset-dialog{width:min(520px,100%);max-height:94dvh;overflow:auto;background:#142238;border:1px solid #6a7891;border-radius:18px;padding:25px;box-shadow:0 24px 80px #0008;text-align:left}
+.reset-dialog h2{font-size:1.26rem;margin:8px 0 14px}
+.reset-dialog p{line-height:1.5;font-size:.94rem;color:#e0e8f5}
+.reset-symbol{font-size:2rem}
+.reset-age{color:#b9c9dc!important;font-size:.83rem!important}
+.reset-caution{color:#ffdc81!important;font-weight:700}
+.reset-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:18px}
+.reset-danger{background:#bf353b;color:#fff;border:1px solid #fa9297;border-radius:9px;padding:10px 15px;font-weight:750}
+.reset-error{color:#ffa7b0;font-size:.83rem;margin:9px 0}
+@media(max-width:600px){.reset-dialog{padding:19px}.reset-actions>button{flex:1}}
+
+/* v7.8: easy mobile access and inline single-section editing */
+.qr-spot{display:flex;align-items:center;gap:8px;border:1px solid #435470;background:#17263c;color:#dce8f7;border-radius:10px;padding:6px 9px;font-size:.72rem;font-weight:700;cursor:pointer;flex-shrink:0}
+.qr-spot img{height:60px;width:60px;border-radius:5px;background:#fff;image-rendering:pixelated}
+.qr-spot:hover,.qr-spot:focus-visible{outline:2px solid #9bd9f7;outline-offset:1px}
+.qr-dialog{background:#142238;border:1px solid #5b7290;border-radius:16px;max-width:min(410px,100%);padding:20px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:13px;box-shadow:0 20px 50px #0008}
+.qr-dialog .panel-head{width:100%}.qr-dialog h2{font-size:1rem;margin:0;text-align:left}.qr-large{width:min(270px,75vw);aspect-ratio:1;background:#fff;border-radius:10px;padding:5px;image-rendering:pixelated}.qr-url{color:#c0e5ff;font-size:.82rem;overflow-wrap:anywhere}
+.chat-head-actions{display:flex;gap:6px;align-items:center}.clear-chat{font-size:.72rem;padding:7px 9px}
+.tile.section-tile{cursor:pointer;border:2px solid transparent;touch-action:manipulation}.tile.section-tile:not(.quick-editing):hover{border-color:#ffffffb3;filter:brightness(1.06)}
+.tile.section-tile:focus-visible{outline:4px solid #e3f4ff;outline-offset:2px}
+.tile .edit-hint{font-size:.62rem;opacity:.8;margin-top:4px;font-weight:650}
+.tile.quick-editing{padding:8px;justify-content:center;gap:5px;min-height:210px;box-shadow:0 0 0 2px #fff inset}
+.quick-tile-title{display:flex;justify-content:space-between;align-items:center;width:100%;gap:8px;font-weight:800;font-size:.83rem}
+.quick-tile-title button{border:0;background:#11182799;color:#fff;border-radius:6px;font-size:1rem;padding:1px 8px}
+.quick-tile-input{width:100%;min-width:0;border:2px solid #ffffffa8;border-radius:9px;background:#fff;color:#152337;text-align:center;font-weight:750;font-size:1.05rem;min-height:38px;padding:4px}
+.quick-tile-input:focus{outline:3px solid #f6d365;outline-offset:0}
+.quick-tile-actions{display:flex;gap:5px;width:100%}.quick-tile-actions button{flex:1;background:#17263c;border:1px solid #758aa6;color:#fff;min-height:30px;border-radius:7px;font-weight:850}
+.quick-tile-actions button.chosen{background:#116342;border-color:#9fe9c5}
+.quick-tile-footer{display:flex;gap:5px;width:100%}.quick-tile-footer button{flex:1;border:0;border-radius:7px;min-height:33px;font-size:.73rem;font-weight:750;background:#162338;color:#fff}
+.quick-tile-footer button.save-quick{background:#116b48;color:white}
+.quick-tile-note{font-size:.64rem;text-align:center}
+@media(max-width:1100px){.qr-spot span{display:none}}
+@media(max-width:760px){.qr-spot{display:none}}
+@media(max-width:600px){.tile.quick-editing{min-height:211px;padding:7px 5px}.quick-tile-input{font-size:1rem}}

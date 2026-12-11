@@ -11,6 +11,8 @@ const API_KEY=String(window.HIMES_CONFIG?.firebaseApiKey||'').trim();
 const LIVE=/^https:\/\/[a-z0-9.-]+\.(?:firebaseio\.com|firebasedatabase\.app)$/i.test(base)&&!!API_KEY;
 const KEY='himes-cbt-web-demo-v7';const NODE='himesCBT';
 const STALE_AFTER_MS=20*60*1000;
+const RESET_AFTER_MS=4*60*60*1000;
+const RESET_DECLINED_KEY='himes-cbt-v77-reset-cancelled-for';
 // Keep chat messages for 365 days in Firebase, but only display messages
 // from the most recent 16 hours. Cleanup is client-driven (no paid services).
 const CHAT_MAX_AGE_MS=365*86400000;
@@ -20,6 +22,10 @@ const CHAT_MAINTENANCE_KEY='himes-cbt-v75-chat-cleaned-at';
 const init=()=>({sections:Object.fromEntries(IDS.map(id=>[id,{value:null,open:true,updated:null}])),requests:{},messages:[]});
 let data=init(),selected=new Set(IDS),dirty=new Map(),sectionChanges=new Map(),lastSeen=null,chatOpen=false,busy=false,lock=null;
 let retentionBusy=false;
+// An in-place editor must not be re-created during the 10-second Firebase poll.
+let quickEditingId=null,quickDraft='',quickChoice=null;
+const CHAT_CLEARED_KEY='himes-cbt-chat-cleared-view-after';
+const MOBILE_URL='https://dwils15.github.io/himes-cbt/';
 const iso=()=>new Date().toISOString();
 const safeText=(v)=>String(v??'');
 const formatTime=(t)=>{const x=Date.parse(t);return Number.isFinite(x)?new Date(x).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):''};
@@ -28,6 +34,72 @@ const sec=id=>data.sections[id]||{value:null,open:true,updated:null};
 function overdue(id){const s=sec(id);if(!s.open||!s.updated)return false;const stamp=Date.parse(s.updated);return Number.isFinite(stamp)&&Date.now()-stamp>=STALE_AFTER_MS}
 function autoRequestDue(){return IDS.filter(id=>overdue(id)&&!pending(id))}
 function pending(id){const stamp=Date.parse(data.requests?.[id]||'');const last=Date.parse(sec(id).updated||'');return sec(id).open&&Number.isFinite(stamp)&&(!Number.isFinite(last)||last<stamp)}
+// Only a successful explicit seat-count submission advances a section's `updated` time.
+// Use the newest of those persisted timestamps across all 12 sections for inactivity.
+function newestCountUpdate(){
+ let newest=0;
+ for(const id of IDS){
+  const t=Date.parse(sec(id).updated||'');
+  if(Number.isFinite(t))newest=Math.max(newest,t);
+ }
+ return newest;
+}
+const resetDialog=()=>$('resetBackdrop');
+function hideResetPrompt(){resetDialog().classList.add('hidden')}
+function checkFourHourReset(){
+ if(busy || document.visibilityState!=='visible')return;
+ const newest=newestCountUpdate();
+ // No known update timestamps: do not invent inactivity or display a prompt.
+ if(!newest || Date.now()-newest<RESET_AFTER_MS){hideResetPrompt();return}
+ if(localStorage.getItem(RESET_DECLINED_KEY)===String(newest))return;
+ if(!$('editorBackdrop').classList.contains('hidden')||quickEditingId!==null)return;
+ if(!resetDialog().classList.contains('hidden'))return;
+ $('resetAge').textContent='Last seat-count update: '+new Date(newest).toLocaleString()+'.';
+ resetDialog().dataset.lastUpdated=String(newest);
+ resetDialog().classList.remove('hidden');
+}
+async function confirmFourHourReset(){
+ const btn=$('resetConfirm');btn.disabled=true;
+ $('resetError').textContent='';
+ try{
+  // Refresh directly before a destructive reset: another device may have
+  // updated counts while this confirmation window was open.
+  if(LIVE){
+   const liveSections=await api('sections');
+   for(const id of IDS){
+    const s=liveSections?.[id];
+    if(s && typeof s==='object')data.sections[id]={value:Number.isInteger(s.value)?s.value:null,open:s.open!==false,updated:typeof s.updated==='string'?s.updated:null};
+   }
+  }
+  const current=newestCountUpdate();
+  const acknowledged=Number(resetDialog().dataset.lastUpdated);
+  if(!current || current!==acknowledged || Date.now()-current<RESET_AFTER_MS){
+   hideResetPrompt();render();notify('Counts changed on another device. The reset was cancelled.');return;
+  }
+  // One multi-path PATCH makes all 12 count clears plus pending-request
+  // clears a single Firebase operation. No OPEN/CLOSED or chat changes.
+  const changes={};
+  for(const id of IDS){
+   changes['sections/'+id+'/value']=null;
+   changes['sections/'+id+'/updated']=null;
+   changes['requests/'+id]=null;
+  }
+  if(LIVE)await api('','PATCH',changes);
+  for(const id of IDS){data.sections[id]={...sec(id),value:null,updated:null};delete data.requests[id]}
+  if(!LIVE)saveLocal();
+  dirty.clear();sectionChanges.clear();
+  hideResetPrompt();
+  await read();
+  notify('All 12 seat counts were reset. OPEN/CLOSED settings and chat were retained.');
+ }catch(e){
+  $('resetError').textContent='Reset failed; counts were not confirmed cleared. '+e.message;
+ }finally{btn.disabled=false}
+}
+function cancelFourHourReset(){
+ const latest=Number(resetDialog().dataset.lastUpdated);
+ if(latest)localStorage.setItem(RESET_DECLINED_KEY,String(latest));
+ hideResetPrompt();
+}
 function display(id){const s=sec(id);if(!s.open)return 'CLOSED';if(s.value===0)return '✕';if(s.value===99)return '✓';if(Number.isFinite(s.value))return String(s.value).padStart(2,'0');return '—'}
 function notify(message,isError=false){$('notice').textContent=message;$('notice').hidden=!message;if(isError)$('notice').style.background='#63262d';else $('notice').style.background='#47340f'}
 function saveLocal(){localStorage.setItem(KEY,JSON.stringify(data))}
@@ -60,7 +132,7 @@ async function authenticate(forceNew=false){
 async function api(path,method='GET',body,query){
  const token=await authenticate();
  const request=async(t)=>{
-  const url=new URL(`${base}/${NODE}/${path}.json`);
+  const url=new URL(`${base}/${NODE}${path?'/'+path:''}.json`);
   url.searchParams.set('auth',t);
   if(query)for(const [k,v] of Object.entries(query))url.searchParams.set(k,String(v));
   return fetch(url.toString(),{method,headers:{'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body),cache:'no-store'});
@@ -84,7 +156,7 @@ async function read(){if(LIVE){
  fresh.messages=messages&&typeof messages==='object'?Object.values(messages).filter(x=>x&&typeof x.text==='string'&&isChatVisible(x)).sort((a,b)=>String(a.at).localeCompare(String(b.at))):[];
  data=fresh;
  }else{try{const raw=localStorage.getItem(KEY);if(raw){const old=JSON.parse(raw);data={...init(),...old,sections:{...init().sections,...old.sections}}}}catch{data=init()}}
- $('status').textContent=LIVE?'LIVE · CONNECTED':'DEMO · LOCAL ONLY';$('status').className='status '+(LIVE?'live':'demo');$('lastSync').textContent='Updated '+new Date().toLocaleTimeString();render();}
+ $('status').textContent=LIVE?'LIVE · CONNECTED':'DEMO · LOCAL ONLY';$('status').className='status '+(LIVE?'live':'demo');$('lastSync').textContent='Updated '+new Date().toLocaleTimeString();render();checkFourHourReset();}
 // When the webpage is open, remove only messages older than 365 days.
 // Querying old records by timestamp avoids downloading the entire year of chat.
 async function pruneChatIfDue(){
@@ -109,7 +181,70 @@ async function pruneChatIfDue(){
 async function updateSection(id,value,open,doUpdate){const old=sec(id);const next={value:doUpdate?value:old.value,open:open===undefined?old.open:open,updated:doUpdate?iso():old.updated};if(LIVE)await api('sections/'+id,'PUT',next);data.sections[id]=next;saveLocal();}
 async function setRequests(ids){const timestamp=iso();if(LIVE){for(const id of ids)await api('requests/'+id,'PUT',timestamp)}else{for(const id of ids)data.requests[id]=timestamp;saveLocal()}for(const id of ids)data.requests[id]=timestamp;}
 async function postMessage(sender,text){const item={sender,text:text.slice(0,500),at:iso()};if(LIVE){await api('messages','POST',item)}else{data.messages.push(item);data.messages=data.messages.filter(m=>{const t=Date.parse(m.at||'');return Number.isFinite(t)&&t>=Date.now()-CHAT_MAX_AGE_MS});saveLocal()}return item;}
-function renderTiles(){const root=$('tiles');root.replaceChildren();for(let i=0;i<IDS.length;i++){const id=IDS[i];const card=document.createElement('div');card.className='tile'+(pending(id)?' pending':'')+(overdue(id)?' overdue':'');card.style.background=BG[i];card.style.color=FG[i];card.dataset.section=id;const n=document.createElement('div');n.className='name';n.textContent=LABELS[i];const c=document.createElement('div');c.className='count'+(sec(id).open?'':' closed');c.textContent=display(id);const t=document.createElement('div');t.className='age';t.dataset.time=id;t.textContent='◷ '+elapsed(sec(id).updated);card.append(n,c,t);root.append(card)}const actions=document.createElement('div');actions.className='tile actions';actions.innerHTML='<button class="request" id="requestAll">🔔 REQUEST UPDATE</button><button class="edit" id="openEditor">✎ EDIT COUNTS</button>';root.append(actions);$('requestAll').onclick=async()=>{if(!confirm('Request updated counts from every OPEN section?'))return;const ids=IDS.filter(x=>sec(x).open);await run(async()=>{await setRequests(ids);await postMessage('52-Checkin','Please update seat counts for: ALL open sections.');await read()})};$('openEditor').onclick=showEditor;const outstanding=IDS.filter(pending);if(outstanding.length)notify(`🔔 Updated counts requested: ${outstanding.map(x=>LABELS[IDS.indexOf(x)]).join(', ')}`);else notify('');}
+function addQuickTileControls(card,id,i){
+ card.classList.add('quick-editing');
+ const header=document.createElement('div');header.className='quick-tile-title';
+ const label=document.createElement('span');label.textContent=LABELS[i]+' · Edit';
+ const close=document.createElement('button');close.type='button';close.textContent='✕';close.title='Cancel';close.setAttribute('aria-label','Cancel editing '+LABELS[i]);close.onclick=cancelQuickEdit;header.append(label,close);
+ const note=document.createElement('div');note.className='quick-tile-note';note.textContent=sec(id).open?'Current: '+display(id):'CLOSED · use Edit Counts to reopen';
+ card.append(header,note);
+ if(!sec(id).open){const button=document.createElement('button');button.className='muted';button.textContent='Close';button.onclick=cancelQuickEdit;card.append(button);return}
+ const input=document.createElement('input');input.className='quick-tile-input';input.type='number';input.inputMode='numeric';input.min='0';input.max=String(LIMIT[i]);input.setAttribute('aria-label',LABELS[i]+' new seat count');input.placeholder='0–'+LIMIT[i];input.value=quickChoice===null?quickDraft:'';
+ input.oninput=()=>{quickDraft=input.value;quickChoice=null;paint()};
+ const shortcuts=document.createElement('div');shortcuts.className='quick-tile-actions';
+ const yes=document.createElement('button');yes.type='button';yes.textContent='✓';yes.title='Seats available';yes.setAttribute('aria-label','Seats available');
+ const no=document.createElement('button');no.type='button';no.textContent='✕';no.title='Seats full';no.setAttribute('aria-label','Seats full');
+ const paint=()=>{yes.classList.toggle('chosen',quickChoice===99);no.classList.toggle('chosen',quickChoice===0)};
+ yes.onclick=()=>{quickChoice=99;quickDraft='';input.value='';paint()};
+ no.onclick=()=>{quickChoice=0;quickDraft='0';input.value='0';paint()};paint();
+ shortcuts.append(yes,no);
+ const footer=document.createElement('div');footer.className='quick-tile-footer';
+ const cancel=document.createElement('button');cancel.type='button';cancel.textContent='Cancel';cancel.onclick=cancelQuickEdit;
+ const save=document.createElement('button');save.type='button';save.className='save-quick';save.textContent='Save';save.onclick=saveQuickEdit;
+ footer.append(cancel,save);
+ card.append(input,shortcuts,footer);
+}
+function cancelQuickEdit(){quickEditingId=null;quickDraft='';quickChoice=null;renderTiles()}
+function openQuickEdit(id){if(busy)return;quickEditingId=id;const current=sec(id).value;quickChoice=null;quickDraft=Number.isInteger(current)&&current!==99?String(current):'';renderTiles();const input=document.querySelector('.quick-tile-input');if(input){input.focus();input.select()}}
+async function saveQuickEdit(){if(busy||!quickEditingId)return;const id=quickEditingId;const idx=IDS.indexOf(id);
+ if(!sec(id).open){notify(LABELS[idx]+' is CLOSED. Open it using Edit Counts first.',true);return}
+ const value=quickChoice!==null?quickChoice:(quickDraft.trim()===''?null:Number(quickDraft));
+ if(value===null||!Number.isInteger(value)||value<0||(value>LIMIT[idx]&&value!==99)){notify('Enter a valid number from 0 to '+LIMIT[idx]+', or use ✓ / ✕.',true);return}
+ await run(async()=>{await updateSection(id,value,sec(id).open,true);quickEditingId=null;quickDraft='';quickChoice=null;await read();notify(LABELS[idx]+' saved. All connected devices will receive the new count.')});
+}
+function updateCurrentTiles(){
+ const root=$('tiles');
+ for(const id of IDS){const card=root.querySelector('[data-section="'+id+'"]');if(!card)continue;
+  const i=IDS.indexOf(id);card.classList.toggle('pending',pending(id));card.classList.toggle('overdue',overdue(id));
+  if(id===quickEditingId)continue;
+  const c=card.querySelector('.count');if(c){c.textContent=display(id);c.classList.toggle('closed',!sec(id).open)}
+ }
+}
+function updateRequestNotice(){const outstanding=IDS.filter(pending);if(outstanding.length)notify(`🔔 Updated counts requested: ${outstanding.map(x=>LABELS[IDS.indexOf(x)]).join(', ')}`);else if(!quickEditingId)notify('')}
+function renderTiles(){
+ const root=$('tiles');
+ const activeEditor=root.querySelector('.tile.quick-editing');
+ if(quickEditingId!==null&&activeEditor?.dataset.section===quickEditingId){updateCurrentTiles();updateRequestNotice();return}
+ root.replaceChildren();
+ for(let i=0;i<IDS.length;i++){
+  const id=IDS[i];const editing=quickEditingId===id;
+  const card=document.createElement('div');card.className='tile section-tile'+(pending(id)?' pending':'')+(overdue(id)?' overdue':'');
+  card.style.background=BG[i];card.style.color=FG[i];card.dataset.section=id;
+  if(editing){addQuickTileControls(card,id,i)}else{
+   const n=document.createElement('div');n.className='name';n.textContent=LABELS[i];
+   const c=document.createElement('div');c.className='count'+(sec(id).open?'':' closed');c.textContent=display(id);
+   const t=document.createElement('div');t.className='age';t.dataset.time=id;t.textContent='◷ '+elapsed(sec(id).updated);
+   const hint=document.createElement('div');hint.className='edit-hint';hint.textContent='Tap to edit';
+   card.append(n,c,t,hint);card.tabIndex=0;card.setAttribute('role','button');card.setAttribute('aria-label','Edit '+LABELS[i]+' — '+display(id));
+   card.onclick=()=>openQuickEdit(id);card.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openQuickEdit(id)}};
+  }
+  root.append(card)
+ }
+ const actions=document.createElement('div');actions.className='tile actions';actions.innerHTML='<button class="request" id="requestAll">🔔 REQUEST UPDATE</button><button class="edit" id="openEditor">✎ EDIT COUNTS</button>';root.append(actions);
+ $('requestAll').onclick=async()=>{if(!confirm('Request updated counts from every OPEN section?'))return;const ids=IDS.filter(x=>sec(x).open);await run(async()=>{await setRequests(ids);await postMessage('52-Checkin','Please update seat counts for: ALL open sections.');await read()})};
+ $('openEditor').onclick=()=>{quickEditingId=null;quickDraft='';quickChoice=null;showEditor()};
+ updateRequestNotice();
+}
 function sender(){return $('sender').value}
 function showEditor(){$('editorBackdrop').classList.remove('hidden');renderEditor()}
 function renderEditor(){const host=$('editRows');host.replaceChildren();IDS.forEach((id,i)=>{const open=sectionChanges.has(id)?sectionChanges.get(id):sec(id).open;const row=document.createElement('div');row.className='edit-row';const stripe=document.createElement('span');stripe.className='stripe';stripe.style.background=BG[i];const label=document.createElement('strong');label.textContent=LABELS[i];const input=document.createElement('input');input.type='number';input.inputMode='numeric';input.min='0';input.max=String(LIMIT[i]);input.placeholder=`0–${LIMIT[i]}`;input.disabled=!open;if(dirty.has(id)&&dirty.get(id)!==99)input.value=String(dirty.get(id));const yes=document.createElement('button');yes.className='quick-state';yes.textContent='✓';yes.disabled=!open;const no=document.createElement('button');no.className='quick-state';no.textContent='✕';no.disabled=!open;const toggle=document.createElement('button');toggle.className='switch'+(open?'':' closed');toggle.textContent=open?'OPEN':'CLOSED';toggle.title='Toggle section OPEN/CLOSED';toggle.onclick=()=>{sectionChanges.set(id,!open);if(!open)dirty.delete(id);renderEditor()};const paint=()=>{yes.classList.toggle('chosen',dirty.get(id)===99);no.classList.toggle('chosen',dirty.get(id)===0)};input.oninput=()=>{if(input.value==='')dirty.delete(id);else dirty.set(id,Number(input.value));paint()};yes.onclick=()=>{dirty.set(id,99);input.value='';paint()};no.onclick=()=>{dirty.set(id,0);input.value='0';paint()};paint();row.append(stripe,label,input,yes,no,toggle);host.append(row)})}
@@ -119,16 +254,59 @@ async function saveEditor(){const updates=[];for(const id of IDS){const state=se
  if(sectionChanges.has(id)||dirty.has(id))updates.push({id,value,open:state,write:dirty.has(id)})}
  if(!updates.length)return closeEditor();await run(async()=>{for(const u of updates)await updateSection(u.id,u.value,u.open,u.write);dirty.clear();sectionChanges.clear();await read();closeEditor()})}
 function isChatVisible(m){const t=Date.parse(m?.at||'');return Number.isFinite(t)&&t>=Date.now()-CHAT_VISIBLE_AGE_MS&&t<=Date.now()+60000}
-function renderChat(){const list=$('chatList');const atBottom=list.scrollTop+list.clientHeight>=list.scrollHeight-35;list.replaceChildren();const visible=data.messages.filter(isChatVisible);for(const m of visible){const div=document.createElement('div');div.className='bubble';const name=document.createElement('b');name.textContent=m.sender||'Unknown';const date=document.createElement('time');date.textContent=formatTime(m.at);name.append(date);const p=document.createElement('p');p.textContent=m.text;div.append(name,p);list.append(div)}if(atBottom||chatOpen)list.scrollTop=list.scrollHeight;const count=visible.length;const prior=lastSeen;if(!chatOpen&&prior!==null&&count>prior)$('unread').hidden=false;if(chatOpen){lastSeen=count;$('unread').hidden=true}}
+function renderChat(){const list=$('chatList');const atBottom=list.scrollTop+list.clientHeight>=list.scrollHeight-35;list.replaceChildren();const clearAfter=Number(localStorage.getItem(CHAT_CLEARED_KEY)||0);const visible=data.messages.filter(m=>isChatVisible(m)&&(!clearAfter||Date.parse(m.at)>clearAfter));for(const m of visible){const div=document.createElement('div');div.className='bubble';const name=document.createElement('b');name.textContent=m.sender||'Unknown';const date=document.createElement('time');date.textContent=formatTime(m.at);name.append(date);const p=document.createElement('p');p.textContent=m.text;div.append(name,p);list.append(div)}if(atBottom||chatOpen)list.scrollTop=list.scrollHeight;const count=visible.length;const prior=lastSeen;if(!chatOpen&&prior!==null&&count>prior)$('unread').hidden=false;if(chatOpen){lastSeen=count;$('unread').hidden=true}const clearButton=$('clearChat');if(clearButton){clearButton.textContent=clearAfter?'Show history':'Clear view';clearButton.title=clearAfter?'Restore the last 16 hours of chat':'Hide messages on this device, keep Firebase history'}}
 function render(){renderTiles();renderChat()}
-function openChat(){chatOpen=true;$('chatPanel').classList.add('open');document.querySelector('.dashboard').classList.remove('chat-hidden');$('chatToggle').setAttribute('aria-expanded','true');$('chatToggle').title='Hide team chat';renderChat()}
-function closeChat(){chatOpen=false;$('chatPanel').classList.remove('open');document.querySelector('.dashboard').classList.add('chat-hidden');$('chatToggle').setAttribute('aria-expanded','false');$('chatToggle').title='Show team chat'}
-function toggleChat(){if(chatOpen)closeChat();else openChat()}
+function openChat(){
+ chatOpen=true;
+ $('chatPanel').classList.add('open');
+ document.querySelector('.dashboard').classList.remove('chat-hidden');
+ $('chatToggle').setAttribute('aria-expanded','true');
+ $('chatToggle').setAttribute('aria-label','Hide team chat');
+ $('chatToggle').title='Hide team chat';
+ $('chatToggle').firstChild.textContent='✕';
+ renderChat();
+}
+function closeChat(){
+ chatOpen=false;
+ $('chatPanel').classList.remove('open');
+ document.querySelector('.dashboard').classList.add('chat-hidden');
+ $('chatToggle').setAttribute('aria-expanded','false');
+ $('chatToggle').setAttribute('aria-label','Show team chat');
+ $('chatToggle').title='Show team chat';
+ $('chatToggle').firstChild.textContent='💬';
+}
+function toggleChat(){chatOpen?closeChat():openChat()}
 function renderChoices(){const root=$('requestChoices');root.replaceChildren();IDS.forEach((id,i)=>{const label=document.createElement('label');const cb=document.createElement('input');cb.type='checkbox';cb.checked=selected.has(id);cb.onchange=()=>{if(cb.checked)selected.add(id);else selected.delete(id)};label.append(cb,document.createTextNode(' '+LABELS[i]));root.append(label)})}
 function changeSender(){$('quick').classList.toggle('hidden',!['Managers','52-Checkin'].includes(sender()));localStorage.setItem('himes-cbt-sender',sender())}
 async function requestSelected(){const ids=IDS.filter(id=>selected.has(id)&&sec(id).open);if(!ids.length){notify('Select at least one OPEN section.');return}const all=IDS.filter(id=>sec(id).open);const text=ids.length===all.length?'Please update seat counts for: ALL open sections.':'Please update seat counts for: '+ids.map(id=>LABELS[IDS.indexOf(id)]).join(', ')+'.';await run(async()=>{await setRequests(ids);await postMessage(sender(),text);await read()})}
 async function wake(toggle){try{if(toggle){if(!('wakeLock' in navigator))throw Error('Wake Lock not supported');lock=await navigator.wakeLock.request('screen')}else{if(lock)await lock.release();lock=null}}catch(e){$('awake').checked=false;notify('Keep Screen Awake unavailable: '+e.message,true)}}
-$('refresh').onclick=()=>run(async()=>{await read();notify('✓ Seat counts and chat refreshed at '+new Date().toLocaleTimeString());});$('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=toggleChat;$('chatClose').onclick=closeChat;
+$('clearChat').onclick=()=>{
+ const cleared=Number(localStorage.getItem(CHAT_CLEARED_KEY)||0);
+ if(cleared){localStorage.removeItem(CHAT_CLEARED_KEY);renderChat();return}
+ if(!confirm("Clear this device\'s visible chat? Messages remain in Firebase for 365 days and other devices are unaffected. You can restore the last 16 hours using Show history."))return;
+ localStorage.setItem(CHAT_CLEARED_KEY,String(Date.now()));renderChat();
+};
+$('qrOpen').onclick=()=>{$('qrBackdrop').classList.remove('hidden')};
+$('qrClose').onclick=()=>{$('qrBackdrop').classList.add('hidden')};
+$('copyMobileUrl').onclick=async()=>{try{await navigator.clipboard.writeText(MOBILE_URL);$('copyMobileUrl').textContent='✓ Copied'}catch{$('copyMobileUrl').textContent='Select and copy the URL above'}};
+$('qrBackdrop').onclick=e=>{if(e.target===$('qrBackdrop'))$('qrBackdrop').classList.add('hidden')};
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('qrBackdrop').classList.contains('hidden'))$('qrBackdrop').classList.add('hidden')});
+$('refresh').onclick=async()=>{
+ const feedback=$('refreshFeedback');
+ if(busy){feedback.textContent='Sync already running';return}
+ $('refresh').disabled=true;
+ $('refresh').textContent='⟳';
+ feedback.textContent='Refreshing…';
+ await run(async()=>{
+  await read();
+  feedback.textContent='✓ Refreshed '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'});
+ });
+ if($('status').classList.contains('error'))feedback.textContent='Refresh failed — see error above';
+ $('refresh').textContent='↻';
+ $('refresh').disabled=false;
+};$('resetCancel').onclick=cancelFourHourReset;
+$('resetConfirm').onclick=confirmFourHourReset;
+$('editClose').onclick=closeEditor;$('editCancel').onclick=closeEditor;$('save').onclick=saveEditor;$('chatToggle').onclick=toggleChat;$('chatClose').onclick=closeChat;
 $('sender').replaceChildren(...SENDERS.map(s=>{const opt=document.createElement('option');opt.value=s;opt.textContent=s;return opt}));$('sender').value=SENDERS.includes(localStorage.getItem('himes-cbt-sender'))?localStorage.getItem('himes-cbt-sender'):'52-Checkin';$('sender').onchange=changeSender;changeSender();$('selectAll').onclick=()=>{selected=new Set(IDS);renderChoices()};$('selectNone').onclick=()=>{selected.clear();renderChoices()};$('quickSend').onclick=requestSelected;renderChoices();$('chatForm').onsubmit=e=>{e.preventDefault();const input=$('chatInput');const msg=input.value.trim();if(!msg)return;run(async()=>{await postMessage(sender(),msg);input.value='';await read()})};$('awake').checked=localStorage.getItem('himes-cbt-screen-awake')!=='off';
 $('awake').onchange=()=>{localStorage.setItem('himes-cbt-screen-awake',$('awake').checked?'on':'off');wake($('awake').checked)};document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&$('awake').checked&&!lock)wake(true)});$('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch{notify('For iPhone full-screen display, use Safari → Share → Add to Home Screen.')}};
 // Keep screen awake is ON by default, subject to browser permission and visibility.
@@ -159,6 +337,9 @@ setInterval(()=>{
 },5000);
 setInterval(()=>{if(LIVE&&document.visibilityState==='visible'&&!busy)run(read)},10000);
 setInterval(pruneChatIfDue,CHAT_MAINTENANCE_MS);
+// No automatic reset: only show a confirmation after four hours without a count update.
+setInterval(checkFourHourReset,30000);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkFourHourReset()});
 // Remove messages from the visible chat after they age past 16 hours even
 // when the browser is offline; archived backend messages are unaffected.
 setInterval(()=>{if(!busy)renderChat()},60000);
